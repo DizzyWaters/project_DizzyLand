@@ -2,7 +2,7 @@
 
 The first game is a turn-based dungeon crawler. Its first milestone is a short fight that survives a browser restart. Move the Warrior, attack a Zombie, close the page and return to the same turn with both fighters in the same condition.
 
-**Current stage — server development setup verified.** The architecture baseline is approved. The server TypeScript toolchain is in place and has a minimal verification test. Application and game-engine implementation, client setup, and PostgreSQL setup remain pending.
+**Current stage — client and server development setup verified.** The architecture baseline is approved. The server has a minimal toolchain test, and the client has a temporary browser verification page. Gameplay implementation and PostgreSQL readiness remain pending.
 
 ## Start here
 
@@ -80,6 +80,34 @@ Run these commands from `server/`.
 Git ignores installed dependencies in `node_modules/` and generated output in `build/`. The manifest, lockfile, and source files provide the inputs needed to recreate them.
 
 [`double.ts`](server/tests/engine/double.ts) supplies a small pure function. [`toolchain.test.ts`](server/tests/engine/toolchain.test.ts) imports it and checks the result of doubling a negative number. Together they verify the compilation and testing workflow. [`test-engine.sh`](server/scripts/test-engine.sh) keeps each test run separate from earlier build output and fails if it discovers no compiled test files. The two TypeScript fixtures will be replaced by real engine tests in a future approved task.
+
+## Client development setup
+
+The client uses the same Bash and NVM workflow as the server. With NVM loaded, run `nvm use` from the repository root to select Node.js `v26.15.1` through [`.nvmrc`](.nvmrc). Check `node --version` and `npm --version` in each terminal before running package commands. The approved npm version is `11.21.3`.
+
+### Install client dependencies
+
+The client has its own [manifest](client/package.json) and [lockfile](client/package-lock.json). From the repository root, enter `client/` and use the installation command verified in Task 9.4.2.
+
+```bash
+cd client
+npm install --include=dev --include=optional --ignore-scripts --no-audit --no-fund
+```
+
+The planned clean-checkout workflow uses `npm ci` with the client lockfile. Reproduction with that workflow remains pending for Task 9.6.
+
+### Develop, check, build, and preview
+
+React renders the page, TypeScript checks the code, Vite serves and bundles it, and Sass compiles SCSS to CSS. Run these commands from `client/`.
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort` | Serves the development page at `http://127.0.0.1:5173/`. |
+| `npm run typecheck` | Checks the client with strict TypeScript settings and emits no files. |
+| `npm run build` | Runs type checking first, then generates HTML, JavaScript, and CSS in the ignored `client/dist/` directory. |
+| `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort` | Serves an existing production build at `http://127.0.0.1:4173/`. Run the build first. |
+
+Press Ctrl+C in the terminal running either server to stop it. In development and preview, expect one visible `DizzyLand` heading rendered by [React](client/src/App.tsx) with a [temporary SCSS color](client/src/styles/main.scss) of `rgb(29, 78, 216)`. The page verifies the toolchain while the game interface is still planned.
 
 ## Verify the checkout
 
