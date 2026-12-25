@@ -2,7 +2,7 @@
 
 The first game is a turn-based dungeon crawler. Its first milestone is a short fight that survives a browser restart. Move the Warrior, attack a Zombie, close the page and return to the same turn with both fighters in the same condition.
 
-**Current stage — repository setup.** The project contains the approved design, working agreements and directory structure. Application code, package manifests, database setup and runnable tests follow in later tasks.
+**Current stage — server development setup verified.** The architecture baseline is approved. The server TypeScript toolchain is in place and has a minimal verification test. Application and game-engine implementation, client setup, and PostgreSQL setup remain pending.
 
 ## Start here
 
@@ -33,7 +33,55 @@ The first milestone uses a local test player. Accounts, the full dungeon, equipm
 | [server/src/db](server/src/db/) and [server/sql](server/sql/) | PostgreSQL access and schema |
 | [server/tests](server/tests/) | Engine and persistence checks |
 
-Empty folders contain a small `.gitkeep` file so that they survive a clone. Remove it when the first real file is added to that folder.
+The `.gitkeep` files preserve the approved directory layout in Git.
+
+## Server development setup
+
+The verified environment is Ubuntu Linux x64 with Bash, GNU coreutils, and GNU find. It uses NVM 0.42.0, Node.js 26.15.1, and npm 11.21.3. The server package installs TypeScript 7.1.2 and `@types/node` 26.6.12 locally as development dependencies.
+
+These versions describe the verified setup. With `nvm use`, [`.nvmrc`](.nvmrc) selects Node.js 26.15.1 exactly, and [`server/package.json`](server/package.json) declares the supported Node.js range `>=26.15.1 <27`. npm scripts use the project-local compiler, so a global TypeScript installation is unnecessary.
+
+### Select the runtime
+
+In a Bash session with NVM loaded, run these commands from the repository root. Check the versions in each independent terminal before running package commands.
+
+```bash
+nvm use
+node --version
+npm --version
+```
+
+Expect Node.js `v26.15.1` and npm `11.21.3`.
+
+### Install server dependencies
+
+The client and server manage their packages independently. For a clean checkout, the planned reproducible setup uses the server lockfile.
+
+```bash
+cd server
+npm ci --include=dev --include=optional --ignore-scripts --no-audit --no-fund
+```
+
+Clean-install reproduction with `npm ci` remains pending for Task 9.6. The initial server installation in Task 9.3.2 used the following command from `server/` and generated `package-lock.json`.
+
+```bash
+npm install --include=dev --include=optional --ignore-scripts --no-audit --no-fund
+```
+
+### Check, build, and test
+
+Run these commands from `server/`.
+
+| Command | What it does |
+| --- | --- |
+| `npm run typecheck` | Checks server sources and tests without generating JavaScript. |
+| `npm run build:engine` | Compiles engine sources and tests to JavaScript and source maps under `server/build/`. |
+| `npm run test:engine` | Compiles to a fresh directory under `server/build/`, runs the compiled tests with Node.js, and removes that run's output on exit. |
+| `npm test` | Delegates to `npm run test:engine`. |
+
+Git ignores installed dependencies in `node_modules/` and generated output in `build/`. The manifest, lockfile, and source files provide the inputs needed to recreate them.
+
+[`double.ts`](server/tests/engine/double.ts) supplies a small pure function. [`toolchain.test.ts`](server/tests/engine/toolchain.test.ts) imports it and checks the result of doubling a negative number. Together they verify the compilation and testing workflow. [`test-engine.sh`](server/scripts/test-engine.sh) keeps each test run separate from earlier build output and fails if it discovers no compiled test files. The two TypeScript fixtures will be replaced by real engine tests in a future approved task.
 
 ## Verify the checkout
 
@@ -45,5 +93,3 @@ git log -1 --oneline
 git ls-files
 git fsck --full
 ```
-
-In the initial checkout, expect the branch `main`, one setup commit and a clean working tree. These commands check the repository. Development and test commands will be documented after the tooling has been configured and verified.

@@ -1,6 +1,6 @@
 # Project progress
 
-**24 December 2026 · Task 8 · Repository initialization in progress**
+**Task 9 · Development environment in progress**
 
 The student approved the [architecture](ARCHITECTURE.md) as the design baseline for [scope v0.3](SCOPE.md). The first playable milestone remains a Warrior and a Zombie on one map with a persistent save.
 
@@ -15,8 +15,22 @@ The student approved the [architecture](ARCHITECTURE.md) as the design baseline 
 | 5 · REST API | Approved | Four dungeon routes, guarded turns and recovery by run ID |
 | 6 · Frontend | Approved | Replaceable React and CSS Grid board with input and HTTP outside the renderer |
 | 7 · Architecture review | Approved | Design baseline accepted on 23 December 2026 |
-| 8 · Repository initialization | In progress | The student accepted Tasks 8.1–8.5. Final Task 8 review is pending. |
-| 9 · Development environment | Pending | Review the setup plan before configuring dependencies |
+| 8 · Repository initialization | Accepted | The student completed the final review and accepted Task 8. |
+| 9 · Development environment | In progress | The student accepted the environment inspection, toolchain selection, and server setup. Client and PostgreSQL setup remain pending. |
+
+### Accepted development environment milestones
+
+| Task | Outcome |
+| --- | --- |
+| 9.1 · Environment inspection | Reviewed the local environment and repository baseline without changes. |
+| 9.2 · Toolchain and dependency selection | Approved the runtime, package management, TypeScript, and testing approach. Frontend selections are for a later stage. |
+| 9.3.1 · NVM maintenance and runtime setup | Updated NVM from 0.40.1 to 0.42.0 and verified Node.js 26.15.1 and npm 11.21.3 through the project runtime setting. |
+| 9.3.2 · Server package initialization | Installed two direct development dependencies, TypeScript 7.1.2 and `@types/node` 26.6.12, and generated the server lockfile. The server has zero direct runtime dependencies. |
+| 9.3.3 · TypeScript configuration and build scripts | Added strict ES2023 and NodeNext configurations for server type checking and engine compilation. |
+| 9.3.4 · Compilation and testing verification | Verified JavaScript and source map generation, the named toolchain test, controlled failures, and cleanup. |
+| 9.3.5 · Consolidated server environment review | The read-only review passed with minor, non-blocking findings. All eight approved setup files matched their reference Git blob hashes. |
+
+The server development environment is established. Express installation is deferred until HTTP development. Client selections and the approved PostgreSQL direction are for future work. Neither environment has been set up.
 
 ## Verification record
 
@@ -43,7 +57,20 @@ During Task 8.3, local `HEAD`, `origin/main` and GitHub’s `main` all pointed t
 
 ### Task 8.5 · Local inspection · 24 December 2026
 
-Before this update, `HEAD` still matched the initial commit. All 14 files remained tracked. Only `AGENTS.md` had changed, its hash matched the accepted version and nothing was staged.
+Before the Task 8.5 update, `HEAD` still matched the initial commit. All 14 files remained tracked. Only `AGENTS.md` had changed, its hash matched the accepted version and nothing was staged.
+
+The documentation commit `1fe3616632de6d9a47eb9e52f9ec996daa87a003` was verified on `origin/main` before the student accepted the final Task 8 review.
+
+### Server development environment
+
+- NVM selected the approved Node.js and npm versions. Strict TypeScript checking passed without emitting files. Standalone compilation produced two JavaScript files and their two source maps.
+- The named toolchain test `doubles a negative number` passed. The final `npm test` reported one pass, zero failures, zero skips, and zero TODOs.
+- An intentional `TS2322` type error prevented invalid output and test execution. An intentionally incorrect assertion failed with a source-mapped TypeScript location. Renaming the test source prevented its obsolete compiled output from running.
+- Both fixtures were restored byte-for-byte, temporary output was removed, and ordinary build artifacts were preserved. The final read-only review matched all eight setup files against their approved hashes.
+
+### Remaining verification and setup
+
+The test helper was verified on Ubuntu Linux x64 with Bash and GNU tools. Clean-install reproduction remains pending for Task 9.6. Runtime verification of the helper's symbolic-link rejection branch remains pending. Game-engine implementation and tests, client setup, and PostgreSQL readiness are still ahead.
 
 ## Decisions to revisit
 
@@ -60,7 +87,8 @@ Keep evidence for **Web Programming** separate from evidence for **UI/UX and Web
 
 ## Next checkpoint
 
-1. Verify the documentation commit on `origin/main`.
-2. Complete the final Task 8 review and obtain student approval before starting Task 9.
-
-Package installation, application implementation, database setup and application testing remain pending. No application, database or browser test suite exists yet.
+1. Review and accept the server environment documentation changes.
+2. Prepare and review the Git commit contents.
+3. Obtain separate approval to commit and publish the changes.
+4. Verify the resulting repository state after the authorized Git operations.
+5. Obtain approval before starting Task 9.4.

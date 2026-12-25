@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "noEmitOnError": true,
+    "rootDir": ".",
+    "outDir": "./build",
+    "sourceMap": true
+  },
+  "include": [
+    "src/dungeon/engine/**/*.ts",
+    "tests/engine/**/*.ts"
+  ]
+}
