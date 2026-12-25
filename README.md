@@ -2,7 +2,7 @@
 
 The first game is a turn-based dungeon crawler. Its first milestone is a short fight that survives a browser restart. Move the Warrior, attack a Zombie, close the page and return to the same turn with both fighters in the same condition.
 
-**Current stage — client and server development setup verified.** The architecture baseline is approved. The server has a minimal toolchain test, and the client has a temporary browser verification page. Gameplay implementation and PostgreSQL readiness remain pending.
+**Current stage — development environments and local PostgreSQL readiness verified.** The architecture baseline is approved. The server has a minimal toolchain test, and the client has a temporary browser verification page. Gameplay and application-level database access remain pending.
 
 ## Start here
 
@@ -65,6 +65,49 @@ Clean-install reproduction with `npm ci` remains pending for Task 9.6. The initi
 ```bash
 npm install --include=dev --include=optional --ignore-scripts --no-audit --no-fund
 ```
+
+### PostgreSQL local development
+
+The verified Ubuntu setup uses PostgreSQL 16 on `127.0.0.1:5432`. The UTF-8 development database `dizzyland_dev` is owned by a dedicated login role of the same name. Use an existing local cluster and check that it is online with `pg_lsclusters`. DBeaver is optional.
+
+Check for the role and database before creating either.
+
+```bash
+sudo -u postgres psql -X -d postgres \
+  -c "SELECT rolname FROM pg_roles WHERE rolname = 'dizzyland_dev';" \
+  -c "SELECT datname FROM pg_database WHERE datname = 'dizzyland_dev';"
+```
+
+With administrator permission, run each creation command only if the corresponding name is absent. If either name already exists, confirm that it belongs to this project before using it.
+
+```bash
+sudo -u postgres createuser --pwprompt --login --no-superuser --no-createdb --no-createrole --no-replication dizzyland_dev
+sudo -u postgres createdb --owner=dizzyland_dev --encoding=UTF8 dizzyland_dev
+```
+
+Verify the database and role using `psql`. Enter the password at the interactive prompt.
+
+```bash
+psql -X -h 127.0.0.1 -p 5432 -U dizzyland_dev -d dizzyland_dev -W \
+  -c 'SELECT current_database(), current_user, version();'
+```
+
+The [environment template](server/.env.example) contains `PGHOST` and `PGPORT` for the connection address, `PGDATABASE` and `PGUSER` for the database and login role, and an empty `PGPASSWORD` placeholder. From the repository root, create the private copy and verify its permissions and Git exclusion.
+
+```bash
+(
+  set -e
+  test ! -e server/.env && test ! -L server/.env || exit 1
+  umask 077
+  set -o noclobber
+  cat server/.env.example > server/.env
+  test -O server/.env
+  test "$(stat -c '%a' -- server/.env)" = 600
+  git check-ignore -v -- server/.env
+)
+```
+
+After those checks pass, enter the password privately in a local editor. Node.js loading with `--env-file=.env` was verified from `server/` and is planned for a future server entry point. The database driver, Express integration, application schema, and persistence code remain pending. The pure engine toolchain can be checked without PostgreSQL or `server/.env`.
 
 ### Check, build, and test
 
