@@ -23,7 +23,7 @@ Use one Git repository. The client and server each have their own `package.json`
 
 | Location | Files and responsibilities |
 | --- | --- |
-| Root and `docs/` | `README.md`, `AGENTS.md` and `.gitignore` at the root. Keep `SCOPE.md`, `ARCHITECTURE.md` and `PROGRESS.md` in `docs/`. |
+| Root and `docs/` | Keep `README.md` and `.gitignore` at the root. Keep `SCOPE.md` and `ARCHITECTURE.md` in `docs/`. |
 | `client/` | `index.html` hosts React. In `src/`, `main.tsx` mounts `App.tsx`, which owns navigation. `styles/main.scss` holds shared styles. |
 | `client/src/dungeon/` | `DungeonScreen.tsx` coordinates play, `dungeonApi.ts` handles HTTP, `PlayerStatus.tsx` presents status, `DungeonGrid.tsx` draws the board and `dungeon.scss` styles it. |
 | `server/src/` | `main.ts` starts the server. `app.ts` assembles Express. `http/dungeonRoutes.ts` validates request data, obtains the server-selected owner and maps outcomes to HTTP. |

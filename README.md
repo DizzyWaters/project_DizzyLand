@@ -10,8 +10,6 @@ The first game is a turn-based dungeon crawler. Its first milestone is a short f
 | --- | --- |
 | [Project scope](docs/SCOPE.md) | First playable milestone, university release and course requirements |
 | [Architecture](docs/ARCHITECTURE.md) | How a move travels through the browser, API, game engine and database |
-| [Progress](docs/PROGRESS.md) | Completed work, planned checks and decisions still open |
-| [Contributor instructions](AGENTS.md) | How to plan, review and verify a change |
 
 ## First playable milestone
 
