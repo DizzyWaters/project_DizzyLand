@@ -53,18 +53,14 @@ Expect Node.js `v26.15.1` and npm `11.21.3`.
 
 ### Install server dependencies
 
-The client and server manage their packages independently. For a clean checkout, the planned reproducible setup uses the server lockfile.
+The client and server each have a committed lockfile. In either package, `npm ci` installs the locked versions and replaces that package's existing `node_modules`. From the repository root, enter `server/` and install its dependencies.
 
 ```bash
 cd server
 npm ci --include=dev --include=optional --ignore-scripts --no-audit --no-fund
 ```
 
-Clean-install reproduction with `npm ci` remains pending for Task 9.6. The initial server installation in Task 9.3.2 used the following command from `server/` and generated `package-lock.json`.
-
-```bash
-npm install --include=dev --include=optional --ignore-scripts --no-audit --no-fund
-```
+Both toolchains were reproduced from a clean local Git clone on Ubuntu x86-64.
 
 ### PostgreSQL local development
 
@@ -130,14 +126,12 @@ The client uses the same Bash and NVM workflow as the server. With NVM loaded, r
 
 ### Install client dependencies
 
-The client has its own [manifest](client/package.json) and [lockfile](client/package-lock.json). From the repository root, enter `client/` and use the installation command verified in Task 9.4.2.
+The client has its own [manifest](client/package.json) and committed [lockfile](client/package-lock.json). From the repository root, enter `client/` and install its dependencies.
 
 ```bash
 cd client
-npm install --include=dev --include=optional --ignore-scripts --no-audit --no-fund
+npm ci --include=dev --include=optional --ignore-scripts --no-audit --no-fund
 ```
-
-The planned clean-checkout workflow uses `npm ci` with the client lockfile. Reproduction with that workflow remains pending for Task 9.6.
 
 ### Develop, check, build, and preview
 
