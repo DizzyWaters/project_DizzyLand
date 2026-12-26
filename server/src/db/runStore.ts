@@ -1,5 +1,7 @@
-import { DatabaseError } from "pg";
-import type { Pool, PoolClient } from "pg";
+import { DatabaseError, Pool } from "pg";
+import type { PoolClient } from "pg";
+
+import type { GameStatus } from "../dungeon/engine/state.js";
 
 type RunConnection = Pool | PoolClient;
 
@@ -22,6 +24,10 @@ interface NewRun extends Pick<StoredRun, "runId" | "ownerId" | "startId" | "seed
 type InsertResult =
   | { readonly kind: "inserted"; readonly row: StoredRun }
   | { readonly kind: "start-conflict" | "SAVE_FAILED" | "SAVE_UNKNOWN" };
+
+type SaveTurnResult =
+  | { readonly kind: "saved"; readonly row: StoredRun }
+  | { readonly kind: "not-current" | "SAVE_FAILED" | "SAVE_UNKNOWN" };
 
 const RUN_COLUMNS = `
   run_id AS "runId", owner_id AS "ownerId", start_id AS "startId",
@@ -91,5 +97,61 @@ export async function insertRun(db: RunConnection, run: NewRun): Promise<InsertR
     }
     // A disconnected client may have lost the acknowledgement of a successful insert.
     return { kind: "SAVE_UNKNOWN" };
+  }
+}
+
+export async function saveTurnIfCurrent(
+  db: RunConnection,
+  ownerId: string,
+  runId: string,
+  expectedTurn: number,
+  change: { readonly status: GameStatus; readonly snapshot: object },
+  options?: { readonly allowOpenTransaction: boolean },
+): Promise<SaveTurnResult> {
+  const pooled = db instanceof Pool;
+  let client: PoolClient;
+  try {
+    client = pooled ? await db.connect() : db;
+  } catch {
+    return { kind: "SAVE_FAILED" };
+  }
+
+  let discard = false;
+  try {
+    const transaction = client.getTransactionStatus();
+    const heldWrite = transaction === "T" && !pooled && options?.allowOpenTransaction;
+    if (transaction !== "I" && !heldWrite) {
+      discard = true;
+      return { kind: "SAVE_FAILED" };
+    }
+
+    const result = await client.query<StoredRun>(
+      `UPDATE dungeon_runs
+       SET completed_turn = completed_turn + 1,
+           status = $4,
+           snapshot = $5,
+           finished_at = CASE WHEN $4 = 'active' THEN NULL ELSE CURRENT_TIMESTAMP END
+       WHERE owner_id = $1 AND run_id = $2 AND status = 'active' AND completed_turn = $3
+       RETURNING ${RUN_COLUMNS}`,
+      [ownerId, runId, expectedTurn, change.status, change.snapshot],
+    );
+    if (!heldWrite && client.getTransactionStatus() !== "I") {
+      discard = true;
+      return { kind: "SAVE_UNKNOWN" };
+    }
+    if (result.rowCount === 1) {
+      return { kind: "saved", row: result.rows[0] };
+    }
+    return { kind: result.rowCount === 0 ? "not-current" : "SAVE_UNKNOWN" };
+  } catch (error) {
+    const rejected = error instanceof DatabaseError && error.severity === "ERROR" &&
+      !error.code?.startsWith("08") && error.code !== "40003";
+    discard = !rejected;
+    return { kind: rejected ? "SAVE_FAILED" : "SAVE_UNKNOWN" };
+  } finally {
+    if (pooled) {
+      // The caller owns the lifecycle of a client it checked out itself.
+      client.release(discard);
+    }
   }
 }

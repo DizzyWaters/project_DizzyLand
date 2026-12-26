@@ -2,11 +2,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 
 import type { Pool, PoolClient } from "pg";
 
-import { findActive, findById, findByStart, findStartOrActive, insertRun } from "../db/runStore.js";
+import { findActive, findById, findByStart, findStartOrActive, insertRun, saveTurnIfCurrent } from "../db/runStore.js";
 import type { StoredRun } from "../db/runStore.js";
 import { createInitialState, isWalkable, samePosition, TRAINING_MAP, ZOMBIE_SPAWNS } from "./engine/map.js";
-import type { DungeonMap, Enemy, GameState, GameStatus, Player, Position } from "./engine/state.js";
-import { deriveZombieSpawn } from "./randomness.js";
+import type { Direction, DungeonMap, Enemy, GameState, GameStatus, Player, PlayerAction, Position, TurnEvent } from "./engine/state.js";
+import { resolveTurn } from "./engine/turn.js";
+import { deriveCombatRolls, deriveZombieSpawn } from "./randomness.js";
 
 export const LOCAL_DEVELOPMENT_OWNER_ID = "d2000000-0000-4000-8000-000000000001";
 
@@ -14,11 +15,13 @@ const GAME_VERSION = "dizzyland-v1";
 const WARRIOR_START = { x: 0, y: 1 };
 const WARRIOR_MAX_HP = 12;
 const ZOMBIE_MAX_HP = 10;
+const MAX_COMPLETED_TURN = 2147483647;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type RunConnection = Pool | PoolClient;
 type SaveDataError = "INVALID_SAVE" | "UNSUPPORTED_VERSION";
 type ReadError = "INVALID_ID" | "READ_FAILED" | SaveDataError;
+type TurnReadError = "READ_FAILED" | "NOT_FOUND" | SaveDataError;
 
 interface VisibleRun {
   readonly runId: string;
@@ -36,6 +39,11 @@ export type StartResult =
 export type LoadResult =
   | { readonly kind: "FOUND"; readonly run: VisibleRun }
   | { readonly kind: ReadError | "NOT_FOUND" | "NO_ACTIVE_RUN" };
+
+export type SubmitResult =
+  | { readonly kind: "SAVED"; readonly run: VisibleRun; readonly events: readonly TurnEvent[] }
+  | { readonly kind: "INVALID_ID" | "INVALID_TURN" | "INVALID_ACTION" | TurnReadError |
+      "RUN_FINISHED" | "STALE_TURN" | "MOVE_BLOCKED" | "TURN_LIMIT" | "SAVE_FAILED" | "SAVE_UNKNOWN" };
 
 function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
@@ -60,43 +68,34 @@ function readActor(value: unknown, maxHp: number): { position: Position; hp: num
   return { position: { x, y }, hp };
 }
 
-function toGameState(row: StoredRun): GameState | SaveDataError {
-  if (typeof row.version !== "string" || row.version.length === 0) {
-    return "INVALID_SAVE";
-  }
-  if (row.version !== GAME_VERSION) {
-    return "UNSUPPORTED_VERSION";
-  }
-
-  const { snapshot, status, turn, seed, finishedAt } = row;
+function decodeV1State(
+  { snapshot, status, turn, seed }: Pick<StoredRun, "snapshot" | "status" | "turn" | "seed">,
+): GameState | undefined {
   if (
     !hasKeys(snapshot, "player", "enemy") ||
-    !Number.isInteger(turn) || turn < 0 || turn > 2147483647 ||
+    !Number.isInteger(turn) || turn < 0 || turn > MAX_COMPLETED_TURN ||
     typeof seed !== "string" || seed.length === 0
   ) {
-    return "INVALID_SAVE";
+    return;
   }
   const player = readActor(snapshot.player, WARRIOR_MAX_HP);
   const enemy = readActor(snapshot.enemy, ZOMBIE_MAX_HP);
   if (!player || !enemy || samePosition(player.position, enemy.position)) {
-    return "INVALID_SAVE";
+    return;
   }
 
   if (status === "active") {
-    if (player.hp === 0 || enemy.hp === 0 || finishedAt !== null) {
-      return "INVALID_SAVE";
+    if (player.hp === 0 || enemy.hp === 0) {
+      return;
     }
   } else if (status === "victory" || status === "defeat") {
     const defeated = status === "victory" ? enemy : player;
     const survivor = status === "victory" ? player : enemy;
-    if (
-      defeated.hp !== 0 || survivor.hp === 0 || turn === 0 ||
-      !(finishedAt instanceof Date) || !Number.isFinite(finishedAt.getTime())
-    ) {
-      return "INVALID_SAVE";
+    if (defeated.hp !== 0 || survivor.hp === 0 || turn === 0) {
+      return;
     }
   } else {
-    return "INVALID_SAVE";
+    return;
   }
 
   if (
@@ -106,7 +105,7 @@ function toGameState(row: StoredRun): GameState | SaveDataError {
       !ZOMBIE_SPAWNS.some((spawn) => samePosition(spawn, enemy.position))
     )
   ) {
-    return "INVALID_SAVE";
+    return;
   }
 
   return {
@@ -116,7 +115,29 @@ function toGameState(row: StoredRun): GameState | SaveDataError {
   };
 }
 
-function visibleResult<Kind extends "CREATED" | "EXISTING" | "FOUND">(
+function toGameState(row: StoredRun): GameState | SaveDataError {
+  if (typeof row.version !== "string" || row.version.length === 0) {
+    return "INVALID_SAVE";
+  }
+  if (row.version !== GAME_VERSION) {
+    return "UNSUPPORTED_VERSION";
+  }
+  const state = decodeV1State(row);
+  const { finishedAt } = row;
+  const validFinishTime = row.status === "active"
+    ? finishedAt === null
+    : finishedAt instanceof Date && Number.isFinite(finishedAt.getTime());
+  return state && validFinishTime ? state : "INVALID_SAVE";
+}
+
+function snapshotForSave({ player, enemy }: GameState) {
+  return {
+    player: { position: player.position, hp: player.hp },
+    enemy: { position: enemy.position, hp: enemy.hp },
+  };
+}
+
+function visibleResult<Kind extends "CREATED" | "EXISTING" | "FOUND" | "SAVED">(
   row: StoredRun,
   kind: Kind,
 ): { kind: Kind; run: VisibleRun } | { kind: SaveDataError } {
@@ -150,13 +171,10 @@ export async function startRun(db: RunConnection, ownerId: string, startId: stri
 
   const runId = randomUUID();
   const seed = randomBytes(16).toString("hex");
-  const { player, enemy } = createInitialState(seed, deriveZombieSpawn(seed));
+  const initial = createInitialState(seed, deriveZombieSpawn(seed));
   const inserted = await insertRun(db, {
     runId, ownerId, startId, seed, version: GAME_VERSION,
-    snapshot: {
-      player: { position: player.position, hp: player.hp },
-      enemy: { position: enemy.position, hp: enemy.hp },
-    },
+    snapshot: snapshotForSave(initial),
   });
   if (inserted.kind === "inserted") {
     return visibleResult(inserted.row, "CREATED");
@@ -204,4 +222,84 @@ export async function loadRun(db: RunConnection, ownerId: string, runId: string)
     return { kind: "INVALID_ID" };
   }
   return load(() => findById(db, ownerId, runId), "NOT_FOUND");
+}
+
+function readDirection(action: unknown): Direction | undefined {
+  if (!hasKeys(action, "direction")) {
+    return;
+  }
+  const { direction } = action;
+  if (direction === "up" || direction === "down" || direction === "left" || direction === "right") {
+    return direction;
+  }
+}
+
+async function readTurnState(db: RunConnection, ownerId: string, runId: string): Promise<GameState | TurnReadError> {
+  try {
+    const row = await findById(db, ownerId, runId);
+    return row ? toGameState(row) : "NOT_FOUND";
+  } catch {
+    return "READ_FAILED";
+  }
+}
+
+/** Use a pool or a caller-owned client in autocommit mode. */
+export async function submitTurn(
+  db: RunConnection,
+  ownerId: string,
+  runId: string,
+  expectedTurn: number,
+  action: PlayerAction,
+): Promise<SubmitResult> {
+  if (!isUuid(ownerId) || !isUuid(runId)) {
+    return { kind: "INVALID_ID" };
+  }
+  if (!Number.isSafeInteger(expectedTurn) || expectedTurn < 0) {
+    return { kind: "INVALID_TURN" };
+  }
+  const direction = readDirection(action);
+  if (!direction) {
+    return { kind: "INVALID_ACTION" };
+  }
+
+  const state = await readTurnState(db, ownerId, runId);
+  if (typeof state === "string") {
+    return { kind: state };
+  }
+  if (state.status !== "active") {
+    return { kind: "RUN_FINISHED" };
+  }
+  if (state.turn !== expectedTurn) {
+    return { kind: "STALE_TURN" };
+  }
+
+  const nextTurn = state.turn + 1;
+  const rolls = deriveCombatRolls(state.seed, nextTurn);
+  const resolved = resolveTurn(TRAINING_MAP, state, { direction }, rolls);
+  if (!resolved.accepted) {
+    return { kind: resolved.reason === "blocked-move" ? "MOVE_BLOCKED" : "RUN_FINISHED" };
+  }
+  if (nextTurn > MAX_COMPLETED_TURN) {
+    return { kind: "TURN_LIMIT" };
+  }
+  const next = resolved.state;
+  const snapshot = snapshotForSave(next);
+  if (next.seed !== state.seed || next.turn !== nextTurn || !decodeV1State({ ...next, snapshot })) {
+    return { kind: "SAVE_FAILED" };
+  }
+
+  const saved = await saveTurnIfCurrent(db, ownerId, runId, expectedTurn, { status: next.status, snapshot });
+  if (saved.kind === "saved") {
+    const confirmed = visibleResult(saved.row, "SAVED");
+    return confirmed.kind === "SAVED" ? { ...confirmed, events: resolved.events } : confirmed;
+  }
+  if (saved.kind !== "not-current") {
+    return { kind: saved.kind };
+  }
+
+  const latest = await readTurnState(db, ownerId, runId);
+  if (typeof latest === "string") {
+    return { kind: latest };
+  }
+  return { kind: latest.status === "active" ? "STALE_TURN" : "RUN_FINISHED" };
 }

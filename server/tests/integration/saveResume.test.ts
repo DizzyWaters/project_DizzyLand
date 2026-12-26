@@ -13,19 +13,26 @@ import {
   readDatabaseConfig,
 } from "../../src/db/connection.js";
 import type { DatabaseConfig } from "../../src/db/connection.js";
-import { findById, insertRun } from "../../src/db/runStore.js";
+import { findById, insertRun, saveTurnIfCurrent } from "../../src/db/runStore.js";
 import { createInitialState, TRAINING_MAP } from "../../src/dungeon/engine/map.js";
-import { deriveZombieSpawn } from "../../src/dungeon/randomness.js";
-import { loadActiveRun, loadRun, startRun } from "../../src/dungeon/runs.js";
-import type { StartResult } from "../../src/dungeon/runs.js";
+import type { Direction, GameState, PlayerAction } from "../../src/dungeon/engine/state.js";
+import { resolveTurn } from "../../src/dungeon/engine/turn.js";
+import { deriveCombatRolls, deriveZombieSpawn } from "../../src/dungeon/randomness.js";
+import { loadActiveRun, loadRun, startRun, submitTurn } from "../../src/dungeon/runs.js";
+import type { StartResult, SubmitResult } from "../../src/dungeon/runs.js";
 
 const SCHEMA_NAME = /^dizzyland_it_[0-9a-f]{24}$/;
 const LOCK_TIMEOUT_MS = 5000;
 const VERSION = "dizzyland-v1";
 const FIXTURE_SEED = "Rīga";
+const ENCOUNTER_ACTIONS: readonly Direction[] = ["up", "right", "right", "right", "right"];
 const FIXTURE_SNAPSHOT = {
   player: { position: { x: 1, y: 0 }, hp: 8 },
   enemy: { position: { x: 2, y: 0 }, hp: 7 },
+};
+const TURN_TWO_SNAPSHOT = {
+  player: { ...FIXTURE_SNAPSHOT.player, hp: 12 },
+  enemy: { ...FIXTURE_SNAPSHOT.enemy, hp: 10 },
 };
 
 function requireIntegrationTarget(mode: string | undefined, config: DatabaseConfig): void {
@@ -148,15 +155,18 @@ async function verifyIsolatedSession(
   await verifySession(client);
   const { rows: [session] } = await client.query<{
     isolated: boolean;
+    read_committed: boolean;
     table_oid: string | null;
     pid: number;
   }>(`
     SELECT current_setting('search_path') = $1 AND current_schema() = $1
       AND current_schemas(false) = ARRAY[$1::name] AS isolated,
+      current_setting('transaction_isolation') = 'read committed' AS read_committed,
       to_regclass('dungeon_runs')::oid::text AS table_oid,
       pg_backend_pid() AS pid
   `, [schema]);
   assert.equal(session.isolated, true, "Connection has an unexpected application search path.");
+  assert.equal(session.read_committed, true, "Integration queries require Read Committed isolation.");
   assert.equal(session.table_oid, table?.oid ?? null, "Connection resolves an unexpected dungeon_runs table.");
   return session.pid;
 }
@@ -197,6 +207,12 @@ async function countOwnerRows(client: PoolClient, owner: string, activeOnly = fa
   return row.count;
 }
 
+interface FixtureIds {
+  ownerId: string;
+  runId: string;
+  startId: string;
+}
+
 async function addFixture(client: PoolClient, options: {
   owner?: string;
   status?: string;
@@ -205,7 +221,7 @@ async function addFixture(client: PoolClient, options: {
   seed?: string;
   snapshot?: object;
   finished?: boolean;
-} = {}) {
+} = {}): Promise<FixtureIds> {
   const ownerId = options.owner ?? randomUUID();
   const runId = randomUUID();
   const startId = randomUUID();
@@ -221,6 +237,82 @@ async function addFixture(client: PoolClient, options: {
   return { ownerId, runId, startId };
 }
 
+function snapshotOf({ player, enemy }: GameState) {
+  return {
+    player: { position: player.position, hp: player.hp },
+    enemy: { position: enemy.position, hp: enemy.hp },
+  };
+}
+
+function visibleState(runId: string, { turn, status, player, enemy }: GameState) {
+  return { runId, map: TRAINING_MAP, turn, status, player, enemy };
+}
+
+async function addEncounter(client: PoolClient) {
+  const initial = createInitialState(FIXTURE_SEED, deriveZombieSpawn(FIXTURE_SEED));
+  const ids = await addFixture(client, { turn: 0, snapshot: snapshotOf(initial) });
+  return { ids, initial };
+}
+
+function predictTurn(state: GameState, direction: Direction) {
+  const rolls = deriveCombatRolls(state.seed, state.turn + 1);
+  const resolved = resolveTurn(TRAINING_MAP, state, { direction }, rolls);
+  assert.ok(resolved.accepted, "The selected fixture action must be legal.");
+  return { rolls, state: resolved.state, events: resolved.events };
+}
+
+async function playEncounterTurns(
+  client: PoolClient,
+  ids: FixtureIds,
+  state: GameState,
+  directions: readonly Direction[],
+) {
+  for (const direction of directions) {
+    const expected = predictTurn(state, direction);
+    const result = await submitTurn(client, ids.ownerId, ids.runId, state.turn, { direction });
+    sameValue(result, { kind: "SAVED", run: visibleState(ids.runId, expected.state), events: expected.events },
+      "Persisted turn or ordered events differ from the uninterrupted engine result.");
+    state = expected.state;
+  }
+  return state;
+}
+
+async function readStoredTurn(client: PoolClient, ids: FixtureIds) {
+  const row = await findById(client, ids.ownerId, ids.runId);
+  assert.ok(row, "The isolated fixture row is missing.");
+  return row;
+}
+
+async function assertStoredState(client: PoolClient, ids: FixtureIds, state: GameState) {
+  const row = await readStoredTurn(client, ids);
+  assert.ok(row.seed === state.seed, "Persistence changed the seed.");
+  assert.equal(row.version, VERSION);
+  assert.equal(row.startId, ids.startId);
+  assert.equal(row.turn, state.turn);
+  assert.equal(row.status, state.status);
+  sameValue(row.snapshot, snapshotOf(state), "Stored actor snapshot differs from the engine state.");
+  if (state.status === "active") {
+    assert.equal(row.finishedAt, null);
+  } else {
+    assert.ok(row.finishedAt instanceof Date && Number.isFinite(row.finishedAt.getTime()));
+  }
+  return row;
+}
+
+function writeBoundary(pool: Pool, reader: PoolClient, checkout: () => Promise<PoolClient>): Pool {
+  return new Proxy(pool, {
+    get(target, key, receiver) {
+      if (key === "query") {
+        return reader.query.bind(reader);
+      }
+      if (key === "connect") {
+        return checkout;
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+}
+
 async function observeBlock(observer: PoolClient, waiter: number, blocker: number): Promise<void> {
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   do {
@@ -233,7 +325,7 @@ async function observeBlock(observer: PoolClient, waiter: number, blocker: numbe
     }
     await delay(20);
   } while (Date.now() < deadline);
-  assert.fail("PostgreSQL never reported the expected concurrent insert wait.");
+  assert.fail("PostgreSQL never reported the expected concurrent write wait.");
 }
 
 async function competeWithHeldInsert(
@@ -600,6 +692,383 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
           "An unsupported active save released its slot.");
         sameValue(await findById(a, ownerId, runId), before, "Unsupported row was rewritten.");
         assert.equal(await countOwnerRows(a, ownerId), 1);
+      }));
+
+      await t.test("P13 movement and ordered combat persist on each turn", () => checked("P13", async () => {
+        const { ids, initial } = await addEncounter(a);
+        const expectedSnapshots = [
+          { player: { position: { x: 0, y: 0 }, hp: 12 }, enemy: { position: { x: 3, y: 0 }, hp: 10 } },
+          TURN_TWO_SNAPSHOT,
+          FIXTURE_SNAPSHOT,
+        ];
+        let state = initial;
+        const available = await applicationPool.connect();
+        try {
+          await verifyIsolatedSession(available, name, table);
+        } finally {
+          available.release();
+        }
+        for (const [index, direction] of ENCOUNTER_ACTIONS.slice(0, 3).entries()) {
+          const result = await submitTurn(applicationPool, ids.ownerId, ids.runId, index, { direction });
+          const expected = predictTurn(state, direction);
+          assert.ok(result.kind === "SAVED");
+          sameValue(result.run, visibleState(ids.runId, expected.state), "The saved visible state is wrong.");
+          sameValue(result.events, expected.events, "Saved movement or combat event order is wrong.");
+          const row = await assertStoredState(b, ids, expected.state);
+          assert.equal(row.turn, index + 1);
+          sameValue(row.snapshot, expectedSnapshots[index], "Persisted positions or HP differ from the expected encounter.");
+          if (index === 2) {
+            sameValue(result.events, [
+              { type: "attack", actor: "warrior", damage: 3 },
+              { type: "attack", actor: "zombie", damage: 4 },
+            ], "The Warrior must attack before Zombie retaliation.");
+          }
+          state = expected.state;
+        }
+      }));
+
+      await t.test("P14 blocked, malformed and foreign turns preserve both owners' rows", () => checked("P14", async () => {
+        const { ids: boundary } = await addEncounter(a);
+        const wall = await addFixture(a, {
+          turn: 1,
+          snapshot: {
+            player: { position: { x: 1, y: 1 }, hp: 12 },
+            enemy: { position: { x: 3, y: 1 }, hp: 10 },
+          },
+        });
+        const boundaryBefore = await readStoredTurn(b, boundary);
+        const wallBefore = await readStoredTurn(b, wall);
+        const forgedAction: PlayerAction & { hp: number } = { direction: "up", hp: 99 };
+
+        sameValue(await submitTurn(a, boundary.ownerId, boundary.runId, 0, { direction: "left" }),
+          { kind: "MOVE_BLOCKED" }, "A move off the map was not blocked.");
+        sameValue(await submitTurn(a, wall.ownerId, wall.runId, 1, { direction: "right" }),
+          { kind: "MOVE_BLOCKED" }, "A move into the wall was not blocked.");
+        for (const runId of [boundary.runId, randomUUID()]) {
+          sameValue(await submitTurn(a, wall.ownerId, runId, 0, { direction: "up" }),
+            { kind: "NOT_FOUND" }, "Foreign and missing turns must have the same outcome.");
+        }
+        sameValue(await submitTurn(a, boundary.ownerId, "bad-id", 0, { direction: "up" }),
+          { kind: "INVALID_ID" }, "Malformed run ID was accepted.");
+        sameValue(await submitTurn(a, boundary.ownerId, boundary.runId, 0, forgedAction),
+          { kind: "INVALID_ACTION" }, "An extra action field was accepted.");
+        sameValue(await submitTurn(a, boundary.ownerId, boundary.runId, 0, { direction: "north" } as unknown as PlayerAction),
+          { kind: "INVALID_ACTION" }, "An unknown direction was accepted.");
+        for (const badTurn of [-1, 0.5, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+          sameValue(await submitTurn(a, boundary.ownerId, boundary.runId, badTurn, { direction: "up" }),
+            { kind: "INVALID_TURN" }, "Malformed expected turn was accepted.");
+        }
+        sameValue(await readStoredTurn(b, boundary), boundaryBefore, "A rejected turn changed the boundary fixture.");
+        sameValue(await readStoredTurn(b, wall), wallBefore, "A rejected turn changed the wall fixture.");
+      }));
+
+      await t.test("P15 duplicate and stale expected turns do not apply extra damage", () => checked("P15", async () => {
+        const ids = await addFixture(a, { turn: 2, snapshot: TURN_TWO_SNAPSHOT });
+        const saved = await submitTurn(a, ids.ownerId, ids.runId, 2, { direction: "right" });
+        assert.ok(saved.kind === "SAVED" && saved.run.turn === 3);
+        const committed = await readStoredTurn(b, ids);
+        for (const expectedTurn of [2, 1, 5]) {
+          sameValue(await submitTurn(b, ids.ownerId, ids.runId, expectedTurn, { direction: "right" }),
+            { kind: "STALE_TURN" }, "A repeated, old or future turn was accepted.");
+        }
+        const restored = await loadRun(b, ids.ownerId, ids.runId);
+        sameValue(restored, { kind: "FOUND", run: saved.run }, "Exact read changed after stale submissions.");
+        sameValue(committed.snapshot, FIXTURE_SNAPSHOT, "Stale submissions changed combat HP.");
+        sameValue(await readStoredTurn(b, ids), committed, "A stale turn changed the row.");
+
+        const limit = 2147483647;
+        const atLimit = await addFixture(a, { turn: limit });
+        const before = await readStoredTurn(b, atLimit);
+        sameValue(await submitTurn(a, atLimit.ownerId, atLimit.runId, limit, { direction: "right" }),
+          { kind: "TURN_LIMIT" }, "The PostgreSQL integer turn limit was not enforced.");
+        sameValue(await readStoredTurn(b, atLimit), before, "A rejected overflow changed the stored row.");
+      }));
+
+      await t.test("P16 concurrent attacks and different moves commit exactly once", async (subtest) => checked("P16", async () => {
+        const state: GameState = {
+          seed: FIXTURE_SEED, turn: 2, status: "active",
+          player: { kind: "warrior", ...TURN_TWO_SNAPSHOT.player },
+          enemy: { kind: "zombie", ...TURN_TWO_SNAPSHOT.enemy },
+        };
+        for (const directions of [["right", "right"], ["right", "left"]] as const) {
+          const ids = await addFixture(a, { turn: state.turn, snapshot: snapshotOf(state) });
+          const results = await Promise.all([
+            submitTurn(a, ids.ownerId, ids.runId, 2, { direction: directions[0] }),
+            submitTurn(b, ids.ownerId, ids.runId, 2, { direction: directions[1] }),
+          ]);
+          assert.deepEqual(results.map(({ kind }) => kind).sort(), ["SAVED", "STALE_TURN"]);
+          const winnerIndex = results.findIndex(({ kind }) => kind === "SAVED");
+          const winner = results[winnerIndex];
+          const expected = predictTurn(state, directions[winnerIndex]);
+          sameValue(winner, { kind: "SAVED", run: visibleState(ids.runId, expected.state), events: expected.events },
+            "The winner did not return its full state and ordered events.");
+          sameValue(results[1 - winnerIndex], { kind: "STALE_TURN" }, "The loser returned speculative events.");
+          await assertStoredState(observer, ids, expected.state);
+        }
+
+        const ids = await addFixture(a, { turn: state.turn, snapshot: snapshotOf(state) });
+        const [writerRead, waiterRead] = await Promise.all([readStoredTurn(a, ids), readStoredTurn(b, ids)]);
+        sameValue(writerRead, waiterRead, "Both connections must observe the same starting turn.");
+        const expected = predictTurn(state, "right");
+        let waiting: Promise<SubmitResult> | undefined;
+        let committed = false;
+        await a.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+        try {
+          const held = await saveTurnIfCurrent(a, ids.ownerId, ids.runId, 2, {
+            status: expected.state.status, snapshot: snapshotOf(expected.state),
+          }, { allowOpenTransaction: true });
+          assert.equal(held.kind, "saved");
+          waiting = submitTurn(b, ids.ownerId, ids.runId, 2, { direction: "right" });
+          await observeBlock(observer, pidB, pidA);
+          sameValue(await readStoredTurn(observer, ids), writerRead, "The held write was visible before commit.");
+          await a.query("COMMIT");
+          committed = true;
+          sameValue(await waiting, { kind: "STALE_TURN" }, "The waiting update did not recheck the committed turn.");
+        } finally {
+          try {
+            if (!committed) {
+              await a.query("ROLLBACK");
+            }
+          } finally {
+            await waiting;
+          }
+        }
+        await assertStoredState(observer, ids, expected.state);
+        subtest.diagnostic("Distinct backend PIDs and pg_blocking_pids confirmed a competing turn update.");
+      }));
+
+      await t.test("P17 confirmed write failure preserves state and permits one retry", () => checked("P17", async () => {
+        const ids = await addFixture(a, { turn: 2, snapshot: TURN_TWO_SNAPSHOT });
+        const before = await readStoredTurn(b, ids);
+        await a.query("BEGIN READ ONLY");
+        try {
+          sameValue(await submitTurn(a, ids.ownerId, ids.runId, 2, { direction: "right" }),
+            { kind: "SAVE_FAILED" }, "The service accepted a client with an open transaction.");
+          sameValue(await readStoredTurn(a, ids), before, "The service dispatched a write in an open transaction.");
+          const failed = await saveTurnIfCurrent(a, ids.ownerId, ids.runId, 2, {
+            status: "active", snapshot: FIXTURE_SNAPSHOT,
+          }, { allowOpenTransaction: true });
+          sameValue(failed, { kind: "SAVE_FAILED" }, "PostgreSQL rejection was not classified as definite.");
+          await assert.rejects(a.query("SELECT 1").catch((error: unknown) => {
+            throw new Error(databaseErrorCode(error));
+          }), { message: "25P02" });
+          sameValue(await submitTurn(a, ids.ownerId, ids.runId, 2, { direction: "right" }),
+            { kind: "READ_FAILED" }, "A failed database read was reported as missing or successful.");
+        } finally {
+          assert.equal((await a.query("ROLLBACK")).command, "ROLLBACK");
+        }
+        sameValue(await readStoredTurn(b, ids), before, "The rejected statement changed the saved row.");
+
+        const unavailable = writeBoundary(applicationPool, b, async () => {
+          throw new Error("Simulated failure to acquire a connection before dispatch.");
+        });
+        sameValue(await submitTurn(unavailable, ids.ownerId, ids.runId, 2, { direction: "right" }),
+          { kind: "SAVE_FAILED" }, "A pre-dispatch failure was not classified as definite.");
+        sameValue(await readStoredTurn(b, ids), before, "A pre-dispatch failure changed the row.");
+
+        const retry = await submitTurn(a, ids.ownerId, ids.runId, 2, { direction: "right" });
+        assert.ok(retry.kind === "SAVED" && retry.run.turn === 3);
+        sameValue((await readStoredTurn(b, ids)).snapshot, FIXTURE_SNAPSHOT, "Retry did not save exactly one exchange.");
+        sameValue(await submitTurn(b, ids.ownerId, ids.runId, 2, { direction: "right" }),
+          { kind: "STALE_TURN" }, "A duplicate after the successful retry was accepted.");
+      }));
+
+      await t.test("P18 uncertain write outcomes recover by exact read", async (subtest) => checked("P18", async () => {
+        for (const commit of [true, false]) {
+          const ids = await addFixture(a, { turn: 2, snapshot: TURN_TWO_SNAPSHOT });
+          const before = await readStoredTurn(b, ids);
+          let affectedRows: number | null = null;
+          let discarded = false;
+          const boundary = writeBoundary(applicationPool, b, async () => {
+            const client = await applicationPool.connect();
+            try {
+              await verifyIsolatedSession(client, name, table);
+            } catch (error) {
+              client.release(true);
+              throw error;
+            }
+            return new Proxy(client, {
+              get(target, key, receiver) {
+                if (key === "query") {
+                  return async (sql: string, values: unknown[]) => {
+                    if (!commit) {
+                      await target.query("BEGIN");
+                    }
+                    try {
+                      affectedRows = (await target.query(sql, values)).rowCount;
+                    } finally {
+                      if (!commit) {
+                        await target.query("ROLLBACK");
+                      }
+                    }
+                    throw new Error("Simulated loss of the write acknowledgement.");
+                  };
+                }
+                if (key === "release") {
+                  return (destroy?: boolean | Error) => {
+                    discarded = destroy === true;
+                    target.release(destroy);
+                  };
+                }
+                return Reflect.get(target, key, receiver);
+              },
+            });
+          });
+          sameValue(await submitTurn(boundary, ids.ownerId, ids.runId, 2, { direction: "right" }),
+            { kind: "SAVE_UNKNOWN" }, "A lost acknowledgement was reported as definite or disclosed events.");
+          assert.equal(affectedRows, 1, "The simulated loss must follow an actual PostgreSQL update.");
+          assert.equal(discarded, true, "The uncertain write connection was not discarded.");
+
+          const recovered = await loadRun(observer, ids.ownerId, ids.runId);
+          assert.ok(recovered.kind === "FOUND");
+          assert.equal(recovered.run.turn, commit ? 3 : 2);
+          if (!commit) {
+            sameValue(await readStoredTurn(observer, ids), before, "The rolled-back write changed the stored row.");
+          }
+          const retry = await submitTurn(a, ids.ownerId, ids.runId, 2, { direction: "right" });
+          if (commit) {
+            sameValue(retry, { kind: "STALE_TURN" }, "A committed write was applied again after uncertain delivery.");
+          } else {
+            assert.ok(retry.kind === "SAVED" && retry.run.turn === 3);
+          }
+          const row = await readStoredTurn(observer, ids);
+          assert.equal(row.turn, 3);
+          sameValue(row.snapshot, FIXTURE_SNAPSHOT, "Recovery did not leave exactly one combat exchange.");
+        }
+        subtest.diagnostic("Simulated lost acknowledgements after one real commit and one real rollback.");
+      }));
+
+      await t.test("P19 a lost successful reply recovers without replaying combat", () => checked("P19", async () => {
+        const ids = await addFixture(a, { turn: 2, snapshot: TURN_TWO_SNAPSHOT });
+        const request = { direction: "right" } as const;
+        // Keep only the success indicator to model the caller never receiving the reply.
+        assert.equal((await submitTurn(a, ids.ownerId, ids.runId, 2, request)).kind, "SAVED");
+        const committed = await readStoredTurn(b, ids);
+        const exact = await loadRun(b, ids.ownerId, ids.runId);
+        const recovered: GameState = {
+          seed: FIXTURE_SEED, turn: 3, status: "active",
+          player: { kind: "warrior", ...FIXTURE_SNAPSHOT.player },
+          enemy: { kind: "zombie", ...FIXTURE_SNAPSHOT.enemy },
+        };
+        sameValue(exact, { kind: "FOUND", run: visibleState(ids.runId, recovered) },
+          "Exact recovery returned an incorrect state or replayed historical events.");
+        sameValue(await submitTurn(b, ids.ownerId, ids.runId, 2, request),
+          { kind: "STALE_TURN" }, "The lost successful request was applied twice.");
+        sameValue(await readStoredTurn(observer, ids), committed, "Recovery changed the committed row.");
+      }));
+
+      await t.test("P20 reconnect matches uninterrupted Rīga rolls, events and states", async (subtest) => checked("P20", async () => {
+        const writerPool = isolatedPool(config, name);
+        let writer: PoolClient | undefined;
+        let writerPid: number;
+        let ids: FixtureIds;
+        let before: Awaited<ReturnType<typeof readStoredTurn>>;
+        const uninterrupted: ReturnType<typeof predictTurn>[] = [];
+        try {
+          writer = await writerPool.connect();
+          writerPid = await verifyIsolatedSession(writer, name, table);
+          const encounter = await addEncounter(writer);
+          ids = encounter.ids;
+          let state = encounter.initial;
+          for (const direction of ENCOUNTER_ACTIONS) {
+            const next = predictTurn(state, direction);
+            uninterrupted.push(next);
+            state = next.state;
+          }
+          await playEncounterTurns(writer, ids, encounter.initial, ENCOUNTER_ACTIONS.slice(0, 3));
+          before = await assertStoredState(writer, ids, uninterrupted[2].state);
+        } finally {
+          writer?.release();
+          await writerPool.end();
+        }
+
+        const readerPool = isolatedPool(config, name);
+        let reader: PoolClient | undefined;
+        try {
+          reader = await readerPool.connect();
+          assert.notEqual(await verifyIsolatedSession(reader, name, table), writerPid);
+          const restored = await loadRun(reader, ids.ownerId, ids.runId);
+          sameValue(restored, { kind: "FOUND", run: visibleState(ids.runId, uninterrupted[2].state) },
+            "The reconnect did not restore turn three exactly.");
+          let stored = await readStoredTurn(reader, ids);
+          sameValue(stored, before, "Reconnecting changed the saved row.");
+          for (const index of [3, 4]) {
+            const expected = uninterrupted[index];
+            const rolls = deriveCombatRolls(stored.seed, stored.turn + 1);
+            sameValue(rolls, expected.rolls, "Restored seed and turn produced different combat rolls.");
+            const resumed = await submitTurn(reader, ids.ownerId, ids.runId, stored.turn,
+              { direction: ENCOUNTER_ACTIONS[index] });
+            sameValue(resumed, { kind: "SAVED", run: visibleState(ids.runId, expected.state), events: expected.events },
+              "Resumed events or state differ from uninterrupted play.");
+            stored = await assertStoredState(reader, ids, expected.state);
+            assert.ok(resumed.kind === "SAVED");
+            assert.equal(resumed.run.player.hp, 5);
+            assert.equal(resumed.run.enemy.hp, index === 3 ? 3 : 0);
+            assert.equal(resumed.run.status, index === 3 ? "active" : "victory");
+          }
+        } finally {
+          reader?.release();
+          await readerPool.end();
+        }
+        subtest.diagnostic("Fresh backend recovered turn 3 at 8/7 HP and continued to 5/3 then victory at 5/0.");
+      }));
+
+      await t.test("P21 exact reads recover victory and defeat after lost terminal replies", () => checked("P21", async () => {
+        const { ids: victory, initial } = await addEncounter(a);
+        const beforeVictory = await playEncounterTurns(a, victory, initial, ENCOUNTER_ACTIONS.slice(0, 4));
+        const victoryState = predictTurn(beforeVictory, "right").state;
+        const defeatState: GameState = {
+          seed: FIXTURE_SEED, turn: 3, status: "active",
+          player: { kind: "warrior", ...FIXTURE_SNAPSHOT.player, hp: 3 },
+          enemy: { kind: "zombie", ...FIXTURE_SNAPSHOT.enemy },
+        };
+        const defeat = await addFixture(a, { turn: defeatState.turn, snapshot: snapshotOf(defeatState) });
+        const outcomes = [
+          { ids: victory, next: victoryState, status: "victory", hp: [5, 0] },
+          { ids: defeat, next: predictTurn(defeatState, "right").state, status: "defeat", hp: [0, 3] },
+        ] as const;
+        for (const { ids, next, status, hp } of outcomes) {
+          assert.equal((await submitTurn(a, ids.ownerId, ids.runId, next.turn - 1, { direction: "right" })).kind, "SAVED");
+          const restored = await loadRun(b, ids.ownerId, ids.runId);
+          sameValue(restored, { kind: "FOUND", run: visibleState(ids.runId, next) },
+            "A lost terminal reply was not recoverable by exact ID without historical events.");
+          const row = await assertStoredState(b, ids, next);
+          assert.equal(row.status, status);
+          assert.ok(restored.kind === "FOUND");
+          assert.deepEqual([restored.run.player.hp, restored.run.enemy.hp], hp);
+          sameValue(await loadActiveRun(b, ids.ownerId), { kind: "NO_ACTIVE_RUN" },
+            "Continue found a terminal run.");
+        }
+      }));
+
+      await t.test("P22 finished runs and late requests leave a replacement run untouched", () => checked("P22", async () => {
+        const old = await addFixture(a, {
+          turn: 4, snapshot: { player: { ...FIXTURE_SNAPSHOT.player, hp: 5 }, enemy: { ...FIXTURE_SNAPSHOT.enemy, hp: 3 } },
+        });
+        const won = await submitTurn(a, old.ownerId, old.runId, 4, { direction: "right" });
+        assert.ok(won.kind === "SAVED" && won.run.status === "victory");
+        const finished = await readStoredTurn(b, old);
+        sameValue(await submitTurn(b, old.ownerId, old.runId, 5, { direction: "right" }),
+          { kind: "RUN_FINISHED" }, "A completed run accepted another action.");
+        const replacementStart = randomUUID();
+        const replacement = await startRun(b, old.ownerId, replacementStart);
+        assert.ok(replacement.kind === "CREATED" && replacement.run.turn === 0);
+        const current = { ownerId: old.ownerId, runId: replacement.run.runId, startId: replacementStart };
+        const currentBefore = await readStoredTurn(a, current);
+        sameValue(await submitTurn(a, old.ownerId, old.runId, replacement.run.turn, { direction: "up" }),
+          { kind: "RUN_FINISHED" }, "An old run request was retargeted to the new run.");
+        sameValue(await readStoredTurn(observer, current), currentBefore, "The old request changed the new active run.");
+        sameValue(await readStoredTurn(observer, old), finished, "A late request changed the finished state or finish time.");
+      }));
+
+      await t.test("P23 invalid and unsupported saves reject turns without events or writes", () => checked("P23", async () => {
+        for (const [version, kind] of [[VERSION, "INVALID_SAVE"], ["future-v2", "UNSUPPORTED_VERSION"]]) {
+          const ids = await addFixture(a, { version, snapshot: {} });
+          const before = await readStoredTurn(b, ids);
+          sameValue(await submitTurn(a, ids.ownerId, ids.runId, before.turn, { direction: "right" }),
+            { kind }, "An invalid or unsupported save reached gameplay.");
+          sameValue(await readStoredTurn(b, ids), before, "Submitting a turn changed an unreadable save.");
+        }
       }));
     } finally {
       try {
