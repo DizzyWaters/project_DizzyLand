@@ -1,8 +1,8 @@
 # Fantasy Gaming Platform
 
-The first game is a turn-based dungeon crawler. Its first milestone is a short fight that survives a browser restart. Move the Warrior, attack a Zombie, close the page and return to the same turn with both fighters in the same condition.
+DizzyLand is a fantasy-themed gaming platform. Its first game is a turn-based dungeon crawler. The first playable milestone will allow a Warrior and Zombie encounter to be resumed after a browser restart.
 
-**Current stage — development environments and local PostgreSQL readiness verified.** The architecture baseline is approved. The server has a minimal toolchain test, and the client has a temporary browser verification page. Gameplay and application-level database access remain pending.
+**Current stage — the training encounter runs in the TypeScript engine.** The server tests verify deterministic play and in-memory replay. The client still displays its verification page, and the local PostgreSQL setup is verified. Browser gameplay, HTTP integration, database saves, and production seed creation remain future work.
 
 ## Start here
 
@@ -13,10 +13,11 @@ The first game is a turn-based dungeon crawler. Its first milestone is a short f
 
 ## First playable milestone
 
-1. Start a run on a fixed 5 × 3 map. The Warrior has 12 HP. The Zombie has 10 HP and starts on one of three allowed tiles.
-2. Move one tile in a cardinal direction. Moving toward an adjacent Zombie attacks it. A blocked move leaves the turn unchanged.
-3. Resolve combat on the server. Save each completed turn before the browser displays the result.
-4. Reopen the game after both fighters take damage. Compare their positions, HP and turn number. Repeating a saved request must never deal damage twice.
+The Warrior starts with 12 HP on a fixed 5 × 3 map with one wall. One Zombie starts with 10 HP at one of three allowed tiles. The Warrior moves one tile in a cardinal direction and attacks by attempting to enter the Zombie's tile. A wall or map edge blocks the move and leaves the turn unchanged.
+
+The [pure TypeScript engine](server/src/dungeon/engine/) resolves a turn from the map, state, action, and explicit damage values. The [randomness module](server/src/dungeon/randomness.ts) derives the Zombie's starting tile and combat damage from a supplied seed. Tests replay the encounter with identical inputs and resume from an in-memory JSON snapshot with the same subsequent turns.
+
+The planned backend will save each accepted turn before confirming its outcome to the browser. After a restart, the application will restore both fighters' positions, HP, and turn number. Repeating a saved request must never apply the same turn twice.
 
 The first milestone uses a local test player. Accounts, the full dungeon, equipment, private history and a public guide come later.
 
@@ -118,7 +119,7 @@ Run these commands from `server/`.
 
 Git ignores installed dependencies in `node_modules/` and generated output in `build/`. The manifest, lockfile, and source files provide the inputs needed to recreate them.
 
-[`double.ts`](server/tests/engine/double.ts) supplies a small pure function. [`toolchain.test.ts`](server/tests/engine/toolchain.test.ts) imports it and checks the result of doubling a negative number. Together they verify the compilation and testing workflow. [`test-engine.sh`](server/scripts/test-engine.sh) keeps each test run separate from earlier build output and fails if it discovers no compiled test files. The two TypeScript fixtures will be replaced by real engine tests in a future approved task.
+The [engine tests](server/tests/engine/) cover map layout, movement, combat, and turn outcomes. They also verify deterministic spawn and damage selection, replay, and in-memory restoration. [`toolchain.test.ts`](server/tests/engine/toolchain.test.ts) uses [`double.ts`](server/tests/engine/double.ts) as a small compilation and testing check. [`test-engine.sh`](server/scripts/test-engine.sh) keeps each test run separate from earlier build output and fails if it discovers no compiled test files.
 
 ## Client development setup
 
