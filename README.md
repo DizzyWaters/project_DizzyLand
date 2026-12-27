@@ -2,7 +2,7 @@
 
 DizzyLand is a fantasy-themed gaming platform. Its first game is a turn-based dungeon crawler. The first playable milestone will allow a Warrior and Zombie encounter to be resumed after a browser restart.
 
-**Current stage — the server persists the training encounter in PostgreSQL.** Server tests cover run creation, turn saves, recovery after reconnecting, and duplicate requests. The client still displays its verification page. Express routes and the browser gameplay and recovery flows remain pending.
+The local Express API creates, advances and restores the training encounter in PostgreSQL. The client still displays its verification page. React gameplay and browser recovery are pending.
 
 ## Start here
 
@@ -21,7 +21,7 @@ The [run service](server/src/dungeon/runs.ts) generates and saves a seed and ini
 
 An accepted move updates the snapshot and advances the turn in one conditional write. The write requires the correct owner, run ID and expected turn, and the service returns gameplay events after PostgreSQL confirms it. If two requests try to advance the same turn, at most one commits. After a lost reply, an exact-run read recovers the last committed state, including victory or defeat, without replaying the action.
 
-The first milestone uses a local test player. Wiring the run service to Express and connecting the React controls, board and browser recovery flow are the remaining integration steps. Accounts, the full dungeon, equipment, private history and a public guide come later.
+The API uses one server-selected test player on loopback. Account authentication, sessions, the full dungeon, equipment, private history and a public guide come later.
 
 ## Repository map
 
@@ -32,13 +32,13 @@ The first milestone uses a local test player. Wiring the run service to Express 
 | [server/src/http](server/src/http/) | Express routes for creating, reading and advancing runs |
 | [server/src/dungeon](server/src/dungeon/) | Run coordination and a pure TypeScript engine |
 | [server/src/db](server/src/db/) and [server/sql](server/sql/) | PostgreSQL access and schema |
-| [server/tests](server/tests/) | Engine and persistence checks |
+| [server/tests](server/tests/) | Engine, HTTP and PostgreSQL integration checks |
 
 The `.gitkeep` files preserve the approved directory layout in Git.
 
 ## Server development setup
 
-The verified environment is Ubuntu Linux x64 with Bash, GNU coreutils, and GNU find. It uses NVM 0.42.0, Node.js 26.15.1, and npm 11.21.3. The server package installs `pg` 8.23.1 for PostgreSQL and includes `@types/pg` 8.23.1, TypeScript 7.1.2 and `@types/node` 26.6.12 as development dependencies.
+The verified environment is Ubuntu Linux x64 with Bash, GNU coreutils, and GNU find. It uses NVM 0.42.0, Node.js 26.15.1, and npm 11.21.3. The server uses Express 5.3.0 and `pg` 8.23.1. Development dependencies include `@types/express` 5.0.6, `@types/pg` 8.23.1, TypeScript 7.1.2 and `@types/node` 26.6.12.
 
 These versions describe the verified setup. With `nvm use`, [`.nvmrc`](.nvmrc) selects Node.js 26.15.1 exactly, and [`server/package.json`](server/package.json) declares the supported Node.js range `>=26.15.1 <27`. npm scripts use the project-local compiler, so a global TypeScript installation is unnecessary.
 
@@ -135,6 +135,45 @@ psql -X -h 127.0.0.1 -p 5432 -U dizzyland_dev -d dizzyland_dev -W \
 
 Reconnect independently to inspect `public.dungeon_runs`. A fresh installation should have nine columns, nine constraints, three indexes, the owner `dizzyland_dev`, and zero rows. In `psql`, use `\d public.dungeon_runs` to inspect the definition and `SELECT count(*) FROM public.dungeon_runs;` to check the row count.
 
+### Start the Express API
+
+After installing the server dependencies and the schema, make sure PostgreSQL is running and `server/.env` is configured. With NVM loaded, run these commands from the repository root.
+
+```bash
+nvm use
+cd server
+npm run dev
+```
+
+The command compiles TypeScript, loads `server/.env` and listens at `http://127.0.0.1:3000`. Press Ctrl+C to stop the server.
+
+### Try the REST endpoints
+
+| Method and path | Request and success response |
+| --- | --- |
+| `POST /api/dungeon/runs` | Send a UUID as `startId`. Returns `201` for a new run or `200` with the saved run on retry. |
+| `GET /api/dungeon/runs/active` | Returns `200` with the active run or `{"run":null}`. |
+| `GET /api/dungeon/runs/{runId}` | Returns `200` with the exact active or finished run. |
+| `POST /api/dungeon/runs/{runId}/turns` | Send the current `turn` as `expectedTurn` and one of `up`, `down`, `left` or `right` as `direction`. Returns `200` with the saved run and ordered gameplay events. |
+
+With the server running, try these requests from another Bash terminal. Replace `RUN_ID_FROM_RESPONSE` with the returned `runId` and use the returned turn number when continuing an existing run. The example move assumes a fresh run.
+
+```bash
+api=http://127.0.0.1:3000/api/dungeon/runs
+start_id=$(node -p 'require("node:crypto").randomUUID()')
+curl -siS -H 'Content-Type: application/json' -d "{\"startId\":\"$start_id\"}" "$api"
+curl -siS "$api/active"
+
+run_id='RUN_ID_FROM_RESPONSE'
+curl -siS "$api/$run_id"
+curl -siS -H 'Content-Type: application/json' \
+  -d '{"expectedTurn":0,"direction":"up"}' "$api/$run_id/turns"
+```
+
+Run responses include the map, both fighters' positions and HP, the completed turn and the game status. Error responses include a stable code under `error.code`. A different start while a run is active returns `409 ACTIVE_RUN_EXISTS`. A blocked move returns `422 MOVE_BLOCKED`.
+
+Retry an unresolved start with its original `startId`. On `409 STALE_TURN`, `503 SAVE_UNKNOWN` or a lost turn reply, read the exact run ID before deciding on another action. Never replay the old direction against a newer turn.
+
 ### Check, build, and test
 
 Run these commands from `server/`.
@@ -142,16 +181,25 @@ Run these commands from `server/`.
 | Command | What it does |
 | --- | --- |
 | `npm run typecheck` | Checks server sources and tests without generating JavaScript. |
+| `npm run build` | Compiles the server and tests under `server/build/`. |
 | `npm run build:engine` | Compiles engine sources and tests to JavaScript and source maps under `server/build/`. |
 | `npm run test:engine` | Compiles to a fresh directory under `server/build/`, runs the compiled tests with Node.js, and removes that run's output on exit. |
-| `npm test` | Delegates to `npm run test:engine`. |
-| `DIZZYLAND_INTEGRATION_TEST=1 npm run test:integration` | Compiles and runs the PostgreSQL persistence tests in a fresh, isolated schema. |
+| `npm run test:http` | Tests the Express API with native fetch, a temporary loopback listener and controlled service responses. |
+| `npm test` | Runs the engine regression and HTTP suites without PostgreSQL. |
+| `DIZZYLAND_INTEGRATION_TEST=1 npm run test:integration` | Runs the persistence and HTTP integration checks in a fresh PostgreSQL schema. |
 
 Git ignores installed dependencies in `node_modules/` and generated output in `build/`. The manifest, lockfile, and source files provide the inputs needed to recreate them.
 
 The [engine tests](server/tests/engine/) cover map layout, movement, combat, and turn outcomes. They also verify deterministic spawn and damage selection, replay, and in-memory restoration. [`toolchain.test.ts`](server/tests/engine/toolchain.test.ts) uses [`double.ts`](server/tests/engine/double.ts) as a small compilation and testing check. [`test-engine.sh`](server/scripts/test-engine.sh) keeps each test run separate from earlier build output and fails if it discovers no compiled test files.
 
 The [integration tests](server/tests/integration/saveResume.test.ts) require the explicit `DIZZYLAND_INTEGRATION_TEST=1` opt-in and a private `server/.env` configured for `dizzyland_dev` at `127.0.0.1:5432` with the restricted `dizzyland_dev` login. The role needs permission to create a schema in that database. The suite verifies the connection, applies the schema to a fresh `dizzyland_it_…` schema with no `public` fallback, and removes its verified test objects at teardown. The permanent table can be installed independently of the test suite.
+
+To run only the HTTP-to-PostgreSQL flow, use the same opt-in with these filters.
+
+```bash
+DIZZYLAND_INTEGRATION_TEST=1 npm run test:integration -- \
+  --test-name-pattern='^Isolated PostgreSQL persistence' --test-skip-pattern='P[0-9][0-9]'
+```
 
 ## Client development setup
 

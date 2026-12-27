@@ -7,17 +7,22 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json --noEmit false --noEmitOnError --rootDir . --outDir build --sourceMap",
+    "dev": "npm run build && node --env-file=.env --enable-source-maps build/src/main.js",
     "build:engine": "tsc -p tsconfig.engine.json",
     "test:engine": "bash scripts/test-engine.sh",
+    "test:http": "npm run build && node --enable-source-maps --test build/tests/http/dungeonRoutes.test.js",
     "test:integration": "bash -ec 'if [[ ${DIZZYLAND_INTEGRATION_TEST:-} != 1 ]]; then echo \"Set DIZZYLAND_INTEGRATION_TEST=1 to run PostgreSQL integration tests.\" >&2; exit 1; fi; if [[ -L build ]]; then echo \"Refusing to use a symbolic-link build directory.\" >&2; exit 1; fi; mkdir -p build; test_build=$(mktemp -d build/.integration-test.XXXXXX); trap \"find -P \\\"\\$test_build\\\" -depth -delete\" EXIT; tsc -p tsconfig.json --noEmit false --noEmitOnError --rootDir . --outDir \"$test_build\" --sourceMap; env -i DIZZYLAND_INTEGRATION_TEST=1 \"$(command -v node)\" --env-file=.env --enable-source-maps --test --test-isolation=none --test-reporter=tap \"$@\" \"$test_build/tests/integration/saveResume.test.js\"' integration",
-    "test": "npm run test:engine"
+    "test": "npm run test:engine && npm run test:http"
   },
   "devDependencies": {
+    "@types/express": "5.0.6",
     "@types/node": "26.6.12",
     "@types/pg": "8.23.1",
     "typescript": "7.1.2"
   },
   "dependencies": {
+    "express": "5.3.0",
     "pg": "8.23.1"
   }
 }

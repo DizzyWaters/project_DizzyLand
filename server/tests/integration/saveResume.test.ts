@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { Pool, PoolClient } from "pg";
 
+import { createApp, createDungeonServices } from "../../src/app.js";
 import {
   createDatabasePool,
   databaseErrorCode,
@@ -14,12 +15,13 @@ import {
 } from "../../src/db/connection.js";
 import type { DatabaseConfig } from "../../src/db/connection.js";
 import { findById, insertRun, saveTurnIfCurrent } from "../../src/db/runStore.js";
-import { createInitialState, TRAINING_MAP } from "../../src/dungeon/engine/map.js";
+import { createInitialState, TRAINING_MAP, ZOMBIE_SPAWNS } from "../../src/dungeon/engine/map.js";
 import type { Direction, GameState, PlayerAction } from "../../src/dungeon/engine/state.js";
 import { resolveTurn } from "../../src/dungeon/engine/turn.js";
 import { deriveCombatRolls, deriveZombieSpawn } from "../../src/dungeon/randomness.js";
-import { loadActiveRun, loadRun, startRun, submitTurn } from "../../src/dungeon/runs.js";
-import type { StartResult, SubmitResult } from "../../src/dungeon/runs.js";
+import { loadActiveRun, loadRun, LOCAL_DEVELOPMENT_OWNER_ID, startRun, submitTurn } from "../../src/dungeon/runs.js";
+import type { LoadResult, StartResult, SubmitResult } from "../../src/dungeon/runs.js";
+import { expectJson, postJson, withHttpListener } from "../http/listener.js";
 
 const SCHEMA_NAME = /^dizzyland_it_[0-9a-f]{24}$/;
 const LOCK_TIMEOUT_MS = 5000;
@@ -417,6 +419,83 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
       assert.ok(createdTable?.kind === "r" && createdTable.owner === createdSchema.owner);
       await verifyIsolatedSession(a, name, createdTable);
       table = createdTable;
+
+      await t.test("HTTP PostgreSQL start, move and recover by exact ID", async (subtest) => checked("HTTP PostgreSQL", async () => {
+        const available = await applicationPool.connect();
+        try {
+          await verifyIsolatedSession(available, name, table);
+        } finally {
+          available.release();
+        }
+
+        type HttpRun = Extract<LoadResult, { kind: "FOUND" }>["run"];
+        await withHttpListener(createApp(createDungeonServices(applicationPool)), async (base) => {
+          const start = postJson({ startId: randomUUID() });
+          const created = await expectJson(base, 201, start) as { run: HttpRun };
+          const initial = created.run;
+          const spawn = ZOMBIE_SPAWNS.find(({ x, y }) => initial.enemy.position.x === x && initial.enemy.position.y === y);
+          assert.ok(spawn, "Zombie must spawn on an approved tile.");
+          assert.match(initial.runId, /^[0-9a-f-]{36}$/);
+          assert.deepEqual(created, {
+            run: {
+              runId: initial.runId, map: TRAINING_MAP, turn: 0, status: "active",
+              player: { kind: "warrior", position: { x: 0, y: 1 }, hp: 12 },
+              enemy: { kind: "zombie", position: spawn, hp: 10 },
+            },
+          });
+          const exact = `${base}/${initial.runId}`;
+          const turns = `${exact}/turns`;
+          assert.deepEqual(await expectJson(base, 200, start), created);
+          assert.deepEqual(await expectJson(`${base}/active`, 200), created);
+          assert.deepEqual(await expectJson(exact, 200), created);
+
+          const firstTurn = postJson({ expectedTurn: 0, direction: "up" });
+          const first = await expectJson(turns, 200, firstTurn) as { run: HttpRun };
+          const playerPosition = { x: 0, y: 0 };
+          const enemyPosition = { x: 3, y: spawn.y === 2 ? 2 : 0 };
+          assert.deepEqual(first, {
+            run: {
+              ...initial, turn: 1,
+              player: { ...initial.player, position: playerPosition },
+              enemy: { ...initial.enemy, position: enemyPosition },
+            },
+            events: [
+              { type: "move", actor: "warrior", from: initial.player.position, to: playerPosition },
+              { type: "move", actor: "zombie", from: initial.enemy.position, to: enemyPosition },
+            ],
+          });
+          assert.deepEqual(await expectJson(turns, 409, firstTurn), { error: { code: "STALE_TURN" } });
+          assert.deepEqual(await expectJson(exact, 200), { run: first.run });
+          assert.equal((await findById(a, LOCAL_DEVELOPMENT_OWNER_ID, initial.runId))?.turn, 1);
+          assert.deepEqual(await expectJson(base, 200, start), { run: first.run });
+
+          async function advance(run: HttpRun, direction: Direction): Promise<HttpRun> {
+            const result = await expectJson(turns, 200,
+              postJson({ expectedTurn: run.turn, direction })) as { run: HttpRun };
+            assert.equal(result.run.turn, run.turn + 1);
+            return result.run;
+          }
+
+          let current = await advance(first.run, "right");
+          // Approach a bottom-row spawn from the middle row, then attack down.
+          const attack = spawn.y === 2 ? "down" : "right";
+          if (attack === "down") {
+            current = await advance(current, "down");
+          }
+          for (let hits = 0; hits < 4 && current.status === "active"; hits += 1) {
+            current = await advance(current, attack);
+          }
+          assert.ok(current.status === "victory" || current.status === "defeat");
+          assert.deepEqual(await expectJson(exact, 200), { run: current });
+          assert.deepEqual(await expectJson(`${base}/active`, 200), { run: null });
+          assert.deepEqual(await expectJson(turns, 409, postJson({ expectedTurn: current.turn, direction: attack })),
+            { error: { code: "RUN_FINISHED" } });
+          subtest.diagnostic("Create 201, retry 200, active and exact reads 200 at turn 0; " +
+            "move 200 at turn 1, stale repeat 409, exact recovery 200 at turn 1.");
+          subtest.diagnostic(`Terminal exact read 200 at turn ${current.turn} (${current.status}, ` +
+            `Warrior/Zombie HP ${current.player.hp}/${current.enemy.hp}); active 200 with null, late turn 409.`);
+        });
+      }));
 
       const b = await applicationPool.connect();
       clients.push(b);
