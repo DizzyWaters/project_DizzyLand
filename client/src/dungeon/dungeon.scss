@@ -1,0 +1,367 @@
+$background: #10151b;
+$panel: #1c2630;
+$border: #8799a7;
+$text: #f4ebdd;
+$secondary: #bac6cf;
+$brass: #e5ba75;
+$warrior: #e07763;
+$zombie: #96beaa;
+$error: #ffaca0;
+
+.dungeon-screen {
+  width: min(1040px, calc(100% - 48px));
+  margin-inline: auto;
+  padding-block: 32px;
+
+  h1,
+  h2 {
+    margin: 0;
+    font-family: Georgia, serif;
+    line-height: 1.2;
+  }
+
+  h1 {
+    font-size: clamp(1.5rem, 4vw, 2rem);
+  }
+
+  h2 {
+    font-size: 1.25rem;
+  }
+
+  p {
+    margin: 0;
+  }
+}
+
+.dungeon-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  border-bottom: 1px solid $border;
+  padding-bottom: 16px;
+  margin-bottom: 24px;
+}
+
+.dungeon-turn {
+  color: $brass;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.dungeon-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 640px) minmax(288px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.dungeon-layout--result {
+  grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
+}
+
+.dungeon-stage {
+  border-radius: 2px;
+  outline: 2px solid $brass;
+  outline-offset: 2px;
+  background: $panel;
+}
+
+.dungeon-grid {
+  display: grid;
+  gap: 1px;
+  background: $background;
+}
+
+.dungeon-tile {
+  position: relative;
+  min-width: 0;
+  aspect-ratio: 1;
+  background: $panel url("../assets/dungeon/dungeon-floor.webp") center / contain no-repeat;
+}
+
+.dungeon-tile--wall {
+  background-image: url("../assets/dungeon/dungeon-wall.webp");
+}
+
+.dungeon-sprite {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.dungeon-tile__defeated {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  display: grid;
+  place-items: center;
+  width: 1.35em;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border: 2px solid $border;
+  border-radius: 4px;
+  background: $background;
+  color: $text;
+  font-size: clamp(1rem, 4vw, 2rem);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.dungeon-screen--entry {
+  max-width: 640px;
+
+  .dungeon-layout {
+    display: block;
+  }
+}
+
+.player-status {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.fighter-health {
+  --health-color: #{$warrior};
+}
+
+.fighter-health--zombie {
+  --health-color: #{$zombie};
+}
+
+.fighter-health__label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin-bottom: 8px;
+
+  span {
+    color: $secondary;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.fighter-health meter {
+  display: block;
+  width: 100%;
+  height: 12px;
+  appearance: none;
+  border: 1px solid $border;
+  border-radius: 3px;
+  overflow: hidden;
+  background: $background;
+}
+
+.fighter-health meter::-webkit-meter-bar {
+  border: 0;
+  border-radius: 0;
+  background: $background;
+}
+
+.fighter-health meter::-webkit-meter-optimum-value {
+  background: var(--health-color);
+}
+
+.fighter-health meter::-moz-meter-bar {
+  background: var(--health-color);
+}
+
+.dungeon-sidebar {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.dungeon-scene .player-status {
+  margin-bottom: 20px;
+}
+
+.dungeon-entry-message,
+#movement-help {
+  color: $secondary;
+}
+
+.dungeon-log,
+.dungeon-feedback--recovery {
+  padding: 16px;
+  border-radius: 4px;
+  background: $panel;
+
+  h2 {
+    color: $brass;
+    font-size: 1rem;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+}
+
+.dungeon-log ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dungeon-result {
+  font-weight: 650;
+}
+
+.dungeon-outcome--victory {
+  color: $brass;
+}
+
+.dungeon-outcome--defeat {
+  color: $error;
+}
+
+.dungeon-heading h1[tabindex]:focus {
+  outline: 3px solid #83e4ff;
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+.game-button {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 1px solid $border;
+  border-radius: 4px;
+  color: $text;
+  background: $panel;
+  cursor: pointer;
+  touch-action: manipulation;
+
+  &:hover:not(:disabled, [aria-disabled="true"]) {
+    border-color: $brass;
+  }
+
+  &:active:not(:disabled, [aria-disabled="true"]) {
+    box-shadow: inset 0 0 0 2px $brass;
+  }
+
+  &:disabled,
+  &[aria-disabled="true"] {
+    cursor: default;
+    color: $secondary;
+    border-color: #526170;
+    background: $background;
+  }
+}
+
+.game-button--primary {
+  background: $brass;
+  border-color: $brass;
+  color: $background;
+  font-weight: 650;
+
+  &:hover:not(:disabled, [aria-disabled="true"]) {
+    background: $text;
+  }
+
+  &:active:not(:disabled, [aria-disabled="true"]) {
+    box-shadow: inset 0 0 0 2px $background;
+  }
+}
+
+.direction-pad {
+  display: grid;
+  grid-template: repeat(3, 56px) / repeat(3, minmax(48px, 1fr));
+  grid-template-areas: ". up ." "left . right" ". down .";
+  width: min(216px, 100%);
+  gap: 12px;
+  margin: 0 auto 16px;
+
+  button {
+    display: grid;
+    align-content: center;
+    gap: 2px;
+    padding: 0;
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 1;
+    text-transform: capitalize;
+  }
+}
+
+.direction-pad__icon {
+  font-size: 1.375rem;
+}
+
+#movement-help {
+  text-align: center;
+
+  span {
+    display: inline-block;
+  }
+}
+
+@each $direction in up, left, down, right {
+  .direction-pad__#{$direction} {
+    grid-area: $direction;
+  }
+}
+
+.dungeon-feedback {
+  &:where(:not(:has(> p:not(:empty), > .dungeon-actions))) {
+    display: none;
+  }
+
+  p:empty {
+    margin: 0;
+  }
+
+  .dungeon-message--error {
+    color: $error;
+  }
+}
+
+.dungeon-controls + .dungeon-feedback {
+  display: block;
+  min-height: 3em;
+}
+
+.dungeon-feedback--recovery > p:last-of-type {
+  margin-block: 4px 12px;
+}
+
+.dungeon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  button {
+    min-width: 128px;
+  }
+}
+
+@media (width < 960px) {
+  .dungeon-screen {
+    max-width: 480px;
+  }
+
+  .dungeon-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width < 600px) {
+  .dungeon-screen {
+    width: calc(100% - 32px);
+    padding-block: 24px;
+  }
+
+  .dungeon-layout {
+    max-width: 320px;
+    margin-inline: auto;
+    gap: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dungeon-screen {
+    scroll-behavior: auto;
+  }
+}

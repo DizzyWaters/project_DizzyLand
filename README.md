@@ -1,8 +1,6 @@
 # Fantasy Gaming Platform
 
-DizzyLand is a fantasy-themed gaming platform. Its first game is a turn-based dungeon crawler. The first playable milestone will allow a Warrior and Zombie encounter to be resumed after a browser restart.
-
-The local Express API creates, advances and restores the training encounter in PostgreSQL. The client still displays its verification page. React gameplay and browser recovery are pending.
+DizzyLand is a fantasy-themed gaming platform. Its first game is a turn-based dungeon crawler. The playable React interface lets you start a Warrior and Zombie encounter, resume an active save and finish the fight. The local Express API creates, advances and restores runs in PostgreSQL.
 
 ## Start here
 
@@ -25,9 +23,10 @@ The API uses one server-selected test player on loopback. Account authentication
 
 ## Repository map
 
-| Directory | Planned responsibility |
+| Directory | Responsibility |
 | --- | --- |
 | [client/src/dungeon](client/src/dungeon/) | React, TypeScript, input, API calls and the replaceable CSS Grid board |
+| [client/src/assets/dungeon](client/src/assets/dungeon/) | Four static WebP images for the Warrior, Zombie, dungeon floor and wall |
 | [client/src/styles](client/src/styles/) | Shared SCSS styles |
 | [server/src/http](server/src/http/) | Express routes for creating, reading and advancing runs |
 | [server/src/dungeon](server/src/dungeon/) | Run coordination and a pure TypeScript engine |
@@ -214,18 +213,48 @@ cd client
 npm ci --include=dev --include=optional --ignore-scripts --no-audit --no-fund
 ```
 
-### Develop, check, build, and preview
+### Play in the browser
+
+Install both packages, configure the local database and apply the initial schema using the [server development setup](#server-development-setup). From the repository root, start the API and client in separate terminals with NVM loaded.
+
+Run the API on `127.0.0.1:3000`.
+
+```bash
+nvm use
+npm --prefix server run dev
+```
+
+Run the React client.
+
+```bash
+nvm use
+npm --prefix client run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+Open [http://127.0.0.1:5173/](http://127.0.0.1:5173/). Vite forwards `/api` requests to Express in both development and preview. Keep the API and PostgreSQL running while you play.
+
+### Controls and saved progress
+
+- Select **Start** when there is no active run, or **Continue** to open the existing save.
+- Click or tap a direction button, or use the arrow keys while the direction pad or one of its buttons has focus. Tab moves between controls. Move into the Zombie's tile to attack. A wall or the board edge leaves the completed turn count unchanged.
+- While a move is pending, the board and health show the last confirmed state. The server saves an accepted turn before the client updates the board, health and latest exchange.
+- Victory and defeat show the final board and health. An **×** marks the fallen fighter's tile. Select **Start new run** to play again.
+
+The browser stores only per-tab recovery hints in `sessionStorage`. Refreshing a tab with a retained run ID reads that exact run, including a finished result. A fresh tab can find the active run through **Continue**. After a confirmed save failure, you can retry the move or choose another direction. An uncertain save pauses movement while the client checks the exact run. **Check again** only reads the save. If the run is still active at the original turn, an explicit retry sends the same move against that turn. **Retry start** reuses the original start ID and preserves any existing active run.
+
+The browser milestone covers one map and one local test player. Finished runs are discoverable only with a retained run ID. Reload restores the board, health and turn, while the latest exchange is available from the live turn response. Character animation and further gameplay refinements are deferred.
+
+### Check, build, and preview
 
 React renders the page, TypeScript checks the code, Vite serves and bundles it, and Sass compiles SCSS to CSS. Run these commands from `client/`.
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort` | Serves the development page at `http://127.0.0.1:5173/`. |
 | `npm run typecheck` | Checks the client with strict TypeScript settings and emits no files. |
 | `npm run build` | Runs type checking first, then generates HTML, JavaScript, and CSS in the ignored `client/dist/` directory. |
 | `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort` | Serves an existing production build at `http://127.0.0.1:4173/`. Run the build first. |
 
-Press Ctrl+C in the terminal running either server to stop it. In development and preview, expect one visible `DizzyLand` heading rendered by [React](client/src/App.tsx) with a [temporary SCSS color](client/src/styles/main.scss) of `rgb(29, 78, 216)`. The page verifies the toolchain while the game interface is still planned.
+Preview uses the same API and database as development. Press Ctrl+C in the terminal running either server to stop it.
 
 ## Verify the checkout
 

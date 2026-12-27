@@ -1,5 +1,36 @@
-$verification-heading-color: #1d4ed8;
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  color: #f4ebdd;
+  background: #10151b;
+}
 
-h1 {
-  color: $verification-heading-color;
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  line-height: 1.5;
+}
+
+button {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid #83e4ff;
+  outline-offset: 3px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
