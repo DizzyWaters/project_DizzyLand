@@ -193,9 +193,9 @@ button {
 @media (width < 600px) {
   .site-header__inner {
     display: grid;
-    grid-template-columns: minmax(0, max-content) auto;
-    gap: 0 8px;
-    padding-inline: 16px;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    padding-inline: 20px;
   }
 
   .site-header__actions {
@@ -204,7 +204,8 @@ button {
 
   .site-nav {
     flex-wrap: wrap;
-    justify-content: flex-end;
+    justify-content: space-between;
+    width: 100%;
     column-gap: 4px;
     font-size: 0.9375rem;
 
@@ -214,25 +215,10 @@ button {
   }
 
   .site-account {
-    grid-column: 1 / -1;
+    width: 100%;
     justify-content: space-between;
     padding: 0;
     border-inline-start: 0;
     border-top: 1px solid #576877;
-  }
-}
-
-@media (width < 350px) {
-  .site-header__inner {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: start;
-  }
-
-  .site-nav {
-    justify-content: flex-start;
-  }
-
-  .site-account {
-    width: 100%;
   }
 }

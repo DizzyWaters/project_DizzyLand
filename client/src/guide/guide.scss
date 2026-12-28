@@ -1,0 +1,293 @@
+.handbook {
+  --handbook-panel: #1b2530;
+  --handbook-rule: #465563;
+
+  width: min(100% - 40px, 1000px);
+  margin-inline: auto;
+  padding-bottom: 32px;
+  overflow-wrap: anywhere;
+
+  h1,
+  h2,
+  h3 {
+    margin: 0;
+    font: 700 1.65rem / 1.15 Georgia, serif;
+  }
+
+  h1 {
+    font-size: clamp(2.125rem, 4vw, 3.25rem);
+  }
+
+  p {
+    margin: 8px 0 0;
+    color: var(--platform-secondary);
+  }
+
+  .handbook__intro {
+    font-size: clamp(1.05rem, 1.6vw, 1.25rem);
+  }
+}
+
+.handbook__breadcrumb {
+  margin: 3px 0 8px;
+  font-size: 0.9375rem;
+
+  ol,
+  li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-width: 48px;
+    min-height: 48px;
+    color: var(--platform-secondary);
+    text-underline-offset: 3px;
+
+    &:hover {
+      color: var(--platform-brass);
+    }
+  }
+}
+
+.handbook__fighters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: clamp(24px, 3vw, 36px);
+  padding: 14px clamp(14px, 3vw, 26px);
+  border-radius: 6px;
+  background: var(--handbook-panel);
+}
+
+.handbook__fighter {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2.5vw, 26px);
+
+  & + & {
+    padding-inline-start: clamp(14px, 3vw, 26px);
+    border-inline-start: 1px solid var(--handbook-rule);
+  }
+
+  img {
+    display: block;
+    width: clamp(62px, 6vw, 88px);
+    aspect-ratio: 1;
+    object-fit: contain;
+  }
+
+  p {
+    margin-top: 4px;
+  }
+}
+
+.handbook__fighter-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px clamp(12px, 2.5vw, 28px);
+
+  strong {
+    color: var(--platform-brass);
+    white-space: nowrap;
+  }
+}
+
+.handbook__instructions {
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+  grid-template-areas: "movement board" "saving board";
+  gap: 24px clamp(24px, 5vw, 72px);
+  align-items: start;
+  margin-block: clamp(30px, 4vw, 44px);
+}
+
+.handbook__movement {
+  grid-area: movement;
+}
+
+.handbook__saving {
+  grid-area: saving;
+}
+
+.handbook__board {
+  grid-area: board;
+  width: 100%;
+  margin: 0;
+
+  .dungeon-grid {
+    padding: 4px;
+    border: 1px solid var(--platform-brass);
+  }
+
+  figcaption {
+    margin-top: 10px;
+    color: var(--platform-secondary);
+    font-size: 0.875rem;
+    text-align: center;
+  }
+}
+
+.guide-armour {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(18px, 3vw, 36px);
+  padding: clamp(16px, 3vw, 28px);
+  border-top: 2px solid #ad8957;
+  border-radius: 5px;
+  background: var(--handbook-panel);
+
+  h3 {
+    font-size: 1.45rem;
+  }
+}
+
+.guide-armour__selector {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+  max-width: 23rem;
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+
+  label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 5px 8px;
+    border: 1px solid #8da3b4;
+    border-radius: 4px;
+    background: var(--platform-background);
+    cursor: pointer;
+    font-weight: 700;
+
+    &:hover {
+      border-color: var(--platform-brass);
+    }
+
+    &:has(input:checked) {
+      border-color: var(--platform-brass);
+      color: var(--platform-background);
+      background: var(--platform-brass);
+    }
+
+    &:has(input:focus-visible) {
+      outline: 3px solid #83e4ff;
+      outline-offset: 3px;
+    }
+  }
+
+  input {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--platform-background);
+
+    &:checked {
+      color-scheme: light;
+    }
+
+    &:focus-visible {
+      outline: none;
+    }
+  }
+}
+
+.guide-armour__result {
+  min-width: 0;
+  min-height: 8.5rem;
+  padding-inline-start: clamp(18px, 3vw, 36px);
+  border-inline-start: 1px solid var(--handbook-rule);
+}
+
+.guide-armour__rights {
+  font-size: 0.9375rem;
+}
+
+.guide-armour__rights strong {
+  color: var(--platform-text);
+}
+
+.guide-armour__source,
+.guide-armour__rights a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  color: var(--platform-brass);
+  font-weight: 700;
+  text-underline-offset: 3px;
+}
+
+.guide-armour__retry {
+  min-width: 96px;
+  min-height: 48px;
+  margin-top: 12px;
+  padding: 6px 16px;
+  border: 1px solid var(--platform-brass);
+  border-radius: 4px;
+  color: var(--platform-brass);
+  background: transparent;
+  cursor: pointer;
+  font-weight: 700;
+
+  &:hover {
+    background: #222f3b;
+  }
+}
+
+.handbook__play {
+  margin-top: 24px;
+  text-align: center;
+
+  a {
+    min-width: min(100%, 15rem);
+  }
+}
+
+@media (width < 700px) {
+  .handbook__fighters,
+  .guide-armour {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .handbook__fighter + .handbook__fighter {
+    margin-top: 12px;
+    padding: 12px 0 0;
+    border: 0;
+    border-top: 1px solid var(--handbook-rule);
+  }
+
+  .handbook__instructions {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "movement" "board" "saving";
+  }
+
+  .handbook__board {
+    max-width: 26rem;
+    justify-self: center;
+  }
+
+  .guide-armour__result {
+    min-height: 0;
+    padding: 14px 0 0;
+    border: 0;
+    border-top: 1px solid var(--handbook-rule);
+  }
+}
+
+@media (width < 600px) {
+  .handbook__play a {
+    width: 100%;
+  }
+}

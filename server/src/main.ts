@@ -15,7 +15,8 @@ async function main(): Promise<void> {
   const store = createSessionStore(pool, config.schema);
   try {
     await pool.query("SELECT 1");
-    const server = createApp(createServices(pool), { config, accounts: createAccounts(pool), store })
+    const server = createApp(createServices(pool), { config, accounts: createAccounts(pool), store },
+      { apiKey: process.env.EUROPEANA_API_KEY })
       .listen(port, host);
     await once(server, "listening");
 

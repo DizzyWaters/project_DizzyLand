@@ -10,6 +10,8 @@ import type { AuthConfig } from "./http/authConfig.js";
 import { createAuthRouter } from "./http/authRoutes.js";
 import { createDungeonRouter, sendError } from "./http/dungeonRoutes.js";
 import type { DungeonServices } from "./http/dungeonRoutes.js";
+import { createGuideRouter } from "./http/guideRoutes.js";
+import type { GuideOptions } from "./http/guideRoutes.js";
 import { validatePost } from "./http/request.js";
 import { loadSession, loadSessionAccount, requireCsrf, requireUser } from "./http/sessions.js";
 
@@ -48,7 +50,11 @@ const handleRequestError: ErrorRequestHandler = (error: unknown, _request, respo
   sendError(response, invalidPath ? "INVALID_INPUT" : "INTERNAL_ERROR");
 };
 
-export function createApp(services: Services, auth: { config: AuthConfig; accounts: Accounts; store: Store }) {
+export function createApp(
+  services: Services,
+  auth: { config: AuthConfig; accounts: Accounts; store: Store },
+  guide?: GuideOptions,
+) {
   const app = express();
   const { config, accounts, store } = auth;
   const secure = config.origin.startsWith("https:");
@@ -61,6 +67,7 @@ export function createApp(services: Services, auth: { config: AuthConfig; accoun
     response.set("Cache-Control", "no-store");
     next();
   });
+  app.use("/api/guide", createGuideRouter(guide));
 
   const checkPost = validatePost(config.origin);
   app.use(["/api/auth", "/api/dungeon/runs", "/api/profile"], loadSession(config, store), loadSessionAccount(accounts, secure));

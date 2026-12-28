@@ -6,14 +6,15 @@ import { useSession } from "./auth/useSession";
 import { Header } from "./Header";
 import { HomePage } from "./HomePage";
 import { DungeonScreen } from "./dungeon/DungeonScreen";
+import { GuidePage, handbookTitle } from "./guide/GuidePage";
 import { ProfilePage } from "./profile/ProfilePage";
 
 type ProtectedPage = "play" | "profile";
-type Page = "home" | ProtectedPage | "login" | "register";
+type Page = "home" | "guide" | ProtectedPage | "login" | "register";
 type Route = { page: Page; next: ProtectedPage | null };
 type Notice = { text: string; createdUsername?: string };
 
-const pageTitles: Record<Page, string> = {
+const pageTitles: Record<Exclude<Page, "guide">, string> = {
   home: "Home",
   play: "Play Dungeon",
   profile: "Adventurer’s Record",
@@ -23,7 +24,7 @@ const pageTitles: Record<Page, string> = {
 
 function readRoute(): Route {
   const path = window.location.pathname.replace(/\/$/, "").slice(1);
-  const page = isProtectedPage(path) || path === "login" || path === "register" ? path : "home";
+  const page = isProtectedPage(path) || path === "guide" || path === "login" || path === "register" ? path : "home";
   const next = new URLSearchParams(window.location.search).get("next");
   return { page, next: isProtectedPage(next) ? next : null };
 }
@@ -104,7 +105,7 @@ export default function App() {
   }, [check]);
 
   useEffect(() => {
-    document.title = `DizzyLand | ${pageTitles[route.page]}`;
+    document.title = route.page === "guide" ? handbookTitle : `DizzyLand | ${pageTitles[route.page]}`;
     if (focusHeading.current) {
       focusHeading.current = false;
       window.scrollTo(0, 0);
@@ -170,6 +171,7 @@ export default function App() {
         <p className="site-notice site-notice--error" role="alert">Can’t confirm sign-out. Keep this tab open and try again.</p>
       )}
       {route.page === "home" && <HomePage onNavigate={navigate} />}
+      {route.page === "guide" && <GuidePage onNavigate={navigate} />}
       {(route.page === "login" || route.page === "register") && (
         <AuthPage key={route.page} mode={route.page} alternateHref={authHref(route.page === "login" ? "register" : "login", next)}
           signInPrompt={next === "profile" ? "Sign in to view your dungeon record." : undefined}

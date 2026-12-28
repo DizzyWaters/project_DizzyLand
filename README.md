@@ -13,7 +13,22 @@ DizzyLand is a fantasy-themed gaming platform with a responsive homepage and one
 
 **Home** (`/`) introduces the Training Dungeon with original artwork from *The Warrior* identity. On desktop, the title and play link sit over the wide illustration. On phones, a dedicated crop appears above the copy. The shared header includes the shield emblem, the DizzyLand wordmark, and an indicator for the current page.
 
-**Play** and **Play Dungeon** open `/play`. The app checks your session before showing the dungeon. It sends signed-out players to **Sign in** and remembers Play as the destination through registration and sign-in. Home and both forms are public. Direct visits, refresh, Back and Forward are supported.
+**Guide** (`/guide`) sits between **Home** and **Play** in the shared navigation and is available without signing in. **Play** and **Play Dungeon** open `/play`. The app checks your session before showing the dungeon. It sends signed-out players to **Sign in** and remembers Play as the destination through registration and sign-in. Home and both account forms are public. Direct visits, refresh, Back and Forward are supported.
+
+## The Adventurer’s Handbook
+
+The public guide introduces the Warrior and Zombie, their starting health, movement, combat and how to continue a saved run. It uses the game’s sprites and tiles to show a static 5 × 3 training map. **Play Dungeon** opens the normal Play flow, where you choose whether to start or continue.
+
+**Armour in History** starts with Helmet. Use the Helmet and Shield controls to switch between two fixed Europeana records. Each text-only record shows the object title, credited institution, year, reported media rights and a link to Europeana.
+
+| Choice | Historical record | Institution and year |
+| --- | --- | --- |
+| Helmet | [IJzerhoed (Kettle Hat)](https://www.europeana.eu/en/item/700/europeana_fashion_41761) | Museum Rotterdam, 1450 |
+| Shield | [Schild (Pavese) aus Konstanz](https://www.europeana.eu/en/item/1236/item_ISXESXOGHWIFBFQPL53HLMQEM3OQEMAQ) | Badisches Landesmuseum Karlsruhe, 1443 |
+
+Both records reported CC0 1.0 when verified.
+
+The record area shows a loading message while Express checks Europeana. An empty lookup and a provider failure have separate messages. **Retry** repeats the selected lookup. The local instructions, Warrior artwork note and Play link remain available if the lookup fails or the optional key is missing. The museum selector changes the historical reference only.
 
 ## Accounts and sessions
 
@@ -50,11 +65,12 @@ The API uses the signed-in account UUID as the owner. Each account can start or 
 | [client/src](client/src/) | React application, shared navigation and responsive homepage |
 | [client/src/auth](client/src/auth/) | The Armoury forms, authentication API and session state |
 | [client/src/dungeon](client/src/dungeon/) | React, TypeScript, input, API calls and the replaceable CSS Grid board |
+| [client/src/guide](client/src/guide/) | The Adventurer’s Handbook, historical reference controls and styles |
 | [client/src/profile](client/src/profile/) | Adventurer’s Record, the profile API client and profile styles |
 | [client/src/assets/dungeon](client/src/assets/dungeon/) | Four static WebP images for the Warrior, Zombie, dungeon floor and wall |
 | [client/src/assets/platform](client/src/assets/platform/) | Homepage and Armoury WebPs and the platform shield emblem |
 | [client/src/styles](client/src/styles/) | Shared and homepage SCSS |
-| [server/src/http](server/src/http/) | Express authentication, session guards and dungeon routes |
+| [server/src/http](server/src/http/) | Express authentication, session guards, dungeon routes and the Europeana lookup |
 | [server/src/dungeon](server/src/dungeon/) | Run coordination and a pure TypeScript engine |
 | [server/src/db](server/src/db/) and [server/sql](server/sql/) | PostgreSQL access and schema |
 | [server/tests](server/tests/) | Engine, HTTP and PostgreSQL integration checks |
@@ -140,6 +156,7 @@ Set the values in the ignored `server/.env` file with a local editor.
 | `PGSCHEMA` | Optional application schema. Defaults to `public`. |
 | `APP_ORIGIN` | Exact browser origin, without a trailing slash. Set `http://127.0.0.1:5173` for the commands below. |
 | `SESSION_SECRET` | Persistent signing secret. Generate at least 32 random bytes locally and encode them as base64url. Node's `randomBytes(32).toString("base64url")` can generate the value. |
+| `EUROPEANA_API_KEY` | Optional. Set privately to enable live museum records in the Handbook. Express sends the key to Europeana through the `X-Api-Key` header. |
 
 Keep `APP_ORIGIN` in sync with the browser URL. HTTP is allowed on loopback. An HTTPS origin uses a Secure session cookie and requires an HTTPS reverse proxy for the loopback API.
 
@@ -187,6 +204,7 @@ Every POST uses JSON and the configured `Origin`. Login returns a session cookie
 | `POST /api/auth/login` | Send `username` and `password`. Returns `200` with `user` and `csrfToken`. |
 | `GET /api/auth/me` | Returns `200` with the signed-in user and token, or `{"user":null}`. |
 | `POST /api/auth/logout` | Send an empty JSON object. Returns `204`. |
+| `GET /api/guide/armour?item=helmet` | Public. Accepts `helmet` or `shield`. Returns `200` with `record` containing `id`, `title`, `institution`, `year`, `url` and `rights`, or `{"record":null}` for a valid empty result. |
 | `GET /api/profile` | Returns `200` with `gamesPlayed`, `victories`, `defeats`, `winPercentage`, `hasActiveRun`, and `recentEncounters`. |
 | `POST /api/dungeon/runs` | Send a UUID as `startId`. Returns `201` for a new run or `200` on retry. |
 | `GET /api/dungeon/runs/active` | Returns `200` with the account's active run or `{"run":null}`. |
@@ -194,6 +212,8 @@ Every POST uses JSON and the configured `Origin`. Login returns a session cookie
 | `POST /api/dungeon/runs/{runId}/turns` | Send `expectedTurn` and a direction. Returns `200` with the saved run and ordered events. |
 
 The profile API uses the signed-in account UUID to read its saved runs. Its responses use `Cache-Control: no-store`. `winPercentage` is `null` when the account has zero completed runs. Each `recentEncounters` entry contains `outcome`, `completedTurns`, and `finishedAt` as an ISO timestamp.
+
+The guide endpoint sends a fixed record ID to the Europeana Search API and validates the returned record. Invalid item choices return `400`. A missing key returns `503`, an upstream failure returns `502`, and a timeout returns `504`. The browser receives the public record fields and sanitized errors.
 
 The profile and dungeon APIs return `401` without a valid session. The dungeon API returns `404` for an unavailable run ID, including a run owned by another account. Error bodies use `error.code`. After a lost turn reply or `STALE_TURN`, read the exact run before deciding on another action.
 
@@ -252,7 +272,7 @@ nvm use
 npm --prefix client run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-Open the [DizzyLand homepage](http://127.0.0.1:5173/) and choose **Play Dungeon**. Create an account and sign in when prompted. Vite forwards `/api` to Express in development and preview. A separate static host needs to serve the client entry point for direct visits to `/play`, `/profile`, `/login` and `/register`.
+Open the [DizzyLand homepage](http://127.0.0.1:5173/) and choose **Play Dungeon**. Create an account and sign in when prompted. Vite forwards `/api` to Express in development and preview. A separate static host needs to serve the client entry point for direct visits to `/guide`, `/play`, `/profile`, `/login` and `/register`.
 
 ### Controls and saved progress
 
@@ -267,6 +287,7 @@ The browser keeps account-scoped recovery hints in the current tab. **Continue**
 
 - The playable dungeon has one map, one Warrior and one Zombie. Each account can have one active save. Reload restores the board, health and turn. The latest exchange is available in the live turn response.
 - The profile is read-only and lists up to five finished encounters. The Play recovery flow needs a retained run ID to restore a finished board.
+- The Handbook links to two text-only museum records. Museum photographs are deferred. Live reference details require a configured key and a reachable Europeana service.
 - Accounts use username and password. Profile editing, email registration, password changes and recovery, avatars, achievements and leaderboards are deferred.
 - Rate-limit counters are in memory on a single server and reset when it restarts. The documented setup is for local development.
 

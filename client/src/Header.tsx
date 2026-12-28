@@ -3,7 +3,7 @@ import type { MouseEventHandler } from "react";
 import emblem from "./assets/platform/dizzyland-emblem.webp";
 
 interface HeaderProps {
-  readonly page: "home" | "play" | "profile" | "login" | "register";
+  readonly page: "home" | "guide" | "play" | "profile" | "login" | "register";
   readonly username?: string;
   readonly signInHref: string;
   readonly signingOut: boolean;
@@ -23,6 +23,7 @@ export function Header({ page, username, signInHref, signingOut, signOutFailed, 
         <div className="site-header__actions">
           <nav className="site-nav" aria-label="Main navigation">
             <a href="/" aria-current={page === "home" ? "page" : undefined} onClick={onNavigate}>Home</a>
+            <a href="/guide" aria-current={page === "guide" ? "page" : undefined} onClick={onNavigate}>Guide</a>
             <a href="/play" aria-current={page === "play" ? "page" : undefined} onClick={onNavigate}>Play</a>
             {username ? (
               <a href="/profile" aria-current={page === "profile" ? "page" : undefined} onClick={onNavigate}>Profile</a>
