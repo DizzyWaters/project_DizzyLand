@@ -1,6 +1,6 @@
 import { once } from "node:events";
 
-import { createApp, createDungeonServices } from "./app.js";
+import { createApp, createServices } from "./app.js";
 import { createAccounts } from "./db/accounts.js";
 import { createDatabasePool, databaseErrorCode } from "./db/connection.js";
 import { readAuthConfig } from "./http/authConfig.js";
@@ -15,7 +15,7 @@ async function main(): Promise<void> {
   const store = createSessionStore(pool, config.schema);
   try {
     await pool.query("SELECT 1");
-    const server = createApp(createDungeonServices(pool), { config, accounts: createAccounts(pool), store })
+    const server = createApp(createServices(pool), { config, accounts: createAccounts(pool), store })
       .listen(port, host);
     await once(server, "listening");
 

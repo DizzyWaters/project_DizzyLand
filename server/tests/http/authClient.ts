@@ -5,7 +5,7 @@ import type { AuthConfig } from "../../src/http/authConfig.js";
 import { postJson } from "./listener.js";
 
 export const testOrigin = "http://localhost:5173";
-export const fixturePassword = "  synthetic password 🔥  ";
+export const fixturePassword = "  synthetic password 7 🔥  ";
 
 export function testAuthConfig(schema: string): AuthConfig {
   return { origin: testOrigin, sessionSecret: randomBytes(32).toString("base64url"), schema };

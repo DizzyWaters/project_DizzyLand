@@ -196,11 +196,28 @@
 }
 
 .auth-field__hint,
-.auth-field__error {
+.auth-field__error,
+.auth-field__requirements {
   margin: 4px 0 0;
   color: var(--platform-secondary);
   font-size: 0.875rem;
   overflow-wrap: anywhere;
+}
+
+.auth-field__requirements {
+  padding: 0;
+  list-style: none;
+
+  span[aria-hidden] {
+    display: inline-block;
+    width: 1.4em;
+    color: var(--platform-brass);
+    text-align: center;
+  }
+
+  .auth-field__requirement--met span[aria-hidden] {
+    color: #b6e3c9;
+  }
 }
 
 .auth-field__error,

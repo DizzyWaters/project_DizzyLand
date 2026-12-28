@@ -1,6 +1,6 @@
 # Fantasy Gaming Platform
 
-DizzyLand is a fantasy-themed gaming platform with a responsive homepage and one playable turn-based dungeon encounter. Players sign in to create, advance and restore their own PostgreSQL saves.
+DizzyLand is a fantasy-themed gaming platform with a responsive homepage and one playable turn-based dungeon encounter. Players sign in to create, advance and restore their PostgreSQL saves and view their personal dungeon record.
 
 ## Start here
 
@@ -17,11 +17,19 @@ DizzyLand is a fantasy-themed gaming platform with a responsive homepage and one
 
 ## Accounts and sessions
 
-1. Open **Sign in** and choose **Create account**. Use 3–24 ASCII letters, digits or underscores for your username. The app trims it and converts it to lowercase. Enter and confirm a password of 15–128 Unicode code points. Spaces are preserved.
-2. After **Account created**, sign in with your new username and password. Sign-in opens Play if you requested it or Home otherwise.
+1. Open **Sign in** and choose **Create account**. Use 3–24 ASCII letters, digits or underscores for your username. The app trims it and converts it to lowercase. Enter and confirm a password of 10–128 Unicode code points, including at least one Unicode letter and one decimal digit. The form shows which requirements you have met as you type. Uppercase and special characters are optional. The app preserves the password exactly, including leading and trailing spaces.
+2. After **Account created**, sign in with your new username and password. Sign-in returns you to the protected page you requested or opens Home if you came directly to the form.
 3. Choose **Sign out** beside your username. After confirmation, the app clears the board and tab recovery hints and returns Home. If sign-out is unconfirmed, use **Retry sign out**.
 
-Passwords are stored as salted Argon2id hashes. A signed HttpOnly, SameSite=Lax cookie identifies the PostgreSQL session. Sessions expire after 30 minutes idle or eight hours from login. The browser keeps the CSRF token in React memory.
+The letter and digit requirements apply when creating an account. Existing passwords remain valid for sign-in. Passwords are stored as salted Argon2id hashes. A signed HttpOnly, SameSite=Lax cookie identifies the PostgreSQL session. Sessions expire after 30 minutes idle or eight hours from login. The browser keeps the CSRF token in React memory.
+
+## Player profile
+
+Select **Profile** in the signed-in navigation to open **Adventurer’s Record** (`/profile`). The page shows your username, personal statistics, and the five most recent completed encounters. Each entry shows the result, completed turns, and finish date. The newest finishes appear first, with run ID breaking ties between identical finish times.
+
+**Games played** equals victories plus defeats. Active runs are excluded from the total and the history. **Win rate** is victories divided by games played, multiplied by 100 and rounded to the nearest whole percent. Two victories and one defeat give 67%. With no completed games, the page displays a dash for the win rate.
+
+**Continue Dungeon** appears when you have an active run. Otherwise the profile offers **Play Dungeon**. Both links open `/play`, where you choose whether to continue or start. Returning to Profile refreshes your record from the saved runs. If your session expires, sign in again to view it.
 
 ## First playable milestone
 
@@ -42,6 +50,7 @@ The API uses the signed-in account UUID as the owner. Each account can start or 
 | [client/src](client/src/) | React application, shared navigation and responsive homepage |
 | [client/src/auth](client/src/auth/) | The Armoury forms, authentication API and session state |
 | [client/src/dungeon](client/src/dungeon/) | React, TypeScript, input, API calls and the replaceable CSS Grid board |
+| [client/src/profile](client/src/profile/) | Adventurer’s Record, the profile API client and profile styles |
 | [client/src/assets/dungeon](client/src/assets/dungeon/) | Four static WebP images for the Warrior, Zombie, dungeon floor and wall |
 | [client/src/assets/platform](client/src/assets/platform/) | Homepage and Armoury WebPs and the platform shield emblem |
 | [client/src/styles](client/src/styles/) | Shared and homepage SCSS |
@@ -178,12 +187,15 @@ Every POST uses JSON and the configured `Origin`. Login returns a session cookie
 | `POST /api/auth/login` | Send `username` and `password`. Returns `200` with `user` and `csrfToken`. |
 | `GET /api/auth/me` | Returns `200` with the signed-in user and token, or `{"user":null}`. |
 | `POST /api/auth/logout` | Send an empty JSON object. Returns `204`. |
+| `GET /api/profile` | Returns `200` with `gamesPlayed`, `victories`, `defeats`, `winPercentage`, `hasActiveRun`, and `recentEncounters`. |
 | `POST /api/dungeon/runs` | Send a UUID as `startId`. Returns `201` for a new run or `200` on retry. |
 | `GET /api/dungeon/runs/active` | Returns `200` with the account's active run or `{"run":null}`. |
 | `GET /api/dungeon/runs/{runId}` | Returns `200` with the account's exact active or finished run. |
 | `POST /api/dungeon/runs/{runId}/turns` | Send `expectedTurn` and a direction. Returns `200` with the saved run and ordered events. |
 
-The dungeon API returns `401` without a valid session and `404` for an unavailable run ID, including a run owned by another account. Error bodies use `error.code`. After a lost turn reply or `STALE_TURN`, read the exact run before deciding on another action.
+The profile API uses the signed-in account UUID to read its saved runs. Its responses use `Cache-Control: no-store`. `winPercentage` is `null` when the account has zero completed runs. Each `recentEncounters` entry contains `outcome`, `completedTurns`, and `finishedAt` as an ISO timestamp.
+
+The profile and dungeon APIs return `401` without a valid session. The dungeon API returns `404` for an unavailable run ID, including a run owned by another account. Error bodies use `error.code`. After a lost turn reply or `STALE_TURN`, read the exact run before deciding on another action.
 
 ### Check, build, and test
 
@@ -240,7 +252,7 @@ nvm use
 npm --prefix client run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-Open the [DizzyLand homepage](http://127.0.0.1:5173/) and choose **Play Dungeon**. Create an account and sign in when prompted. Vite forwards `/api` to Express in development and preview. A separate static host needs to serve the client entry point for direct visits to `/play`, `/login` and `/register`.
+Open the [DizzyLand homepage](http://127.0.0.1:5173/) and choose **Play Dungeon**. Create an account and sign in when prompted. Vite forwards `/api` to Express in development and preview. A separate static host needs to serve the client entry point for direct visits to `/play`, `/profile`, `/login` and `/register`.
 
 ### Controls and saved progress
 
@@ -253,8 +265,9 @@ The browser keeps account-scoped recovery hints in the current tab. **Continue**
 
 ### Current limitations
 
-- The playable dungeon has one map, one Warrior and one Zombie. Each account has one active save. Finished runs are discoverable only with a retained run ID. Reload restores the board, health and turn. The latest exchange is available in the live turn response.
-- Accounts use username and password. Email registration, password recovery, profiles, statistics and a history screen are deferred.
+- The playable dungeon has one map, one Warrior and one Zombie. Each account can have one active save. Reload restores the board, health and turn. The latest exchange is available in the live turn response.
+- The profile is read-only and lists up to five finished encounters. The Play recovery flow needs a retained run ID to restore a finished board.
+- Accounts use username and password. Profile editing, email registration, password changes and recovery, avatars, achievements and leaderboards are deferred.
 - Rate-limit counters are in memory on a single server and reset when it restarts. The documented setup is for local development.
 
 ### Check, build, and preview

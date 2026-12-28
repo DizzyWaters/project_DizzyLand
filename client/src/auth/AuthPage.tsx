@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { FormEvent, MouseEventHandler } from "react";
+import type { ChangeEventHandler, FormEvent, MouseEventHandler } from "react";
 
 import desktopArt from "../assets/platform/dizzyland-armoury-desktop.webp";
 import mobileArt from "../assets/platform/dizzyland-armoury-mobile.webp";
@@ -14,6 +14,7 @@ type Mode = "login" | "register";
 interface AuthPageProps {
   readonly mode: Mode;
   readonly alternateHref: string;
+  readonly signInPrompt?: string;
   readonly createdUsername?: string;
   readonly locked: boolean;
   readonly onNavigate: MouseEventHandler<HTMLAnchorElement>;
@@ -25,21 +26,36 @@ interface AuthPageProps {
 const fieldOrder = ["username", "password", "confirmation"] as const;
 const fieldLabels = { username: "Username", password: "Password", confirmation: "Confirm password" };
 const usernameUnavailable = "Username unavailable. Choose another.";
+const minPasswordLength = 10;
+const maxPasswordLength = 128;
+const passwordLetter = /\p{L}/u;
+const passwordDigit = /\p{Nd}/u;
 
-function FieldInput({ name, autocomplete, error, hint, pending, initial, onBlur, onChange }: {
+function passwordRequirements(password: string) {
+  return [
+    { label: `At least ${minPasswordLength} characters`, met: Array.from(password).length >= minPasswordLength },
+    { label: "Contains a letter", met: passwordLetter.test(password) },
+    { label: "Contains a number", met: passwordDigit.test(password) },
+  ];
+}
+
+function FieldInput({ name, autocomplete, error, hint, requirements, pending, initial, onBlur, onChange }: {
   readonly name: Field;
   readonly autocomplete: string;
   readonly error?: string;
   readonly hint?: string;
+  readonly requirements?: ReturnType<typeof passwordRequirements>;
   readonly pending: boolean;
   readonly initial?: string;
   readonly onBlur: () => void;
-  readonly onChange: () => void;
+  readonly onChange: ChangeEventHandler<HTMLInputElement>;
 }) {
   const [visible, setVisible] = useState(false);
   const password = name !== "username";
   const label = fieldLabels[name];
   const id = `auth-${name}`;
+  const description = [error ? `${id}-error` : hint ? `${id}-hint` : "", requirements ? `${id}-requirements` : ""]
+    .filter(Boolean).join(" ");
   return (
     <div className="auth-field">
       <label htmlFor={id}>{label}</label>
@@ -48,7 +64,7 @@ function FieldInput({ name, autocomplete, error, hint, pending, initial, onBlur,
           autoComplete={autocomplete} autoCapitalize="none" spellCheck={false} required readOnly={pending}
           defaultValue={initial} onBlur={onBlur} onChange={onChange}
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined} />
+          aria-describedby={description || undefined} />
         {password && (
           <button type="button" className="auth-field__visibility"
             aria-label={`${visible ? "Hide" : "Show"} ${label.toLowerCase()}`} aria-controls={id}
@@ -60,6 +76,16 @@ function FieldInput({ name, autocomplete, error, hint, pending, initial, onBlur,
       </div>
       {hint && !error && <p className="auth-field__hint" id={`${id}-hint`}>{hint}</p>}
       {error && <p className="auth-field__error" id={`${id}-error`}>{error}</p>}
+      {requirements && (
+        <ul className="auth-field__requirements" id={`${id}-requirements`} role="list" aria-live="polite" aria-atomic="true">
+          {requirements.map(({ label, met }) => (
+            <li key={label} className={met ? "auth-field__requirement--met" : undefined}>
+              <span aria-hidden="true">{met ? "✓" : "○"}</span>
+              {label}<span className="visually-hidden">{met ? " (met)" : " (not met)"}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -79,8 +105,10 @@ function validate(values: ReturnType<typeof valuesFrom>, creating: boolean): Fie
     errors.username = "Use 3–24 letters (A–Z), digits or underscores.";
   }
   const length = Array.from(values.password).length;
-  if (length < 15 || length > 128 || /[\uD800-\uDFFF]/u.test(values.password)) {
-    errors.password = "Use 15–128 characters. Spaces are allowed.";
+  if (length < minPasswordLength || length > maxPasswordLength || /[\uD800-\uDFFF]/u.test(values.password)) {
+    errors.password = `Use ${minPasswordLength}–${maxPasswordLength} characters.`;
+  } else if (creating && (!passwordLetter.test(values.password) || !passwordDigit.test(values.password))) {
+    errors.password = "Include at least one letter and one decimal digit.";
   }
   if (creating && values.password !== values.confirmation) {
     errors.confirmation = "Passwords do not match. Try again.";
@@ -108,7 +136,8 @@ function formError(error: unknown, creating: boolean): string {
 }
 
 export function AuthPage({
-  mode, alternateHref, createdUsername, locked, onNavigate, signIn, onSignedIn, onRegistered,
+  mode, alternateHref, signInPrompt = "Sign in to play the dungeon.", createdUsername, locked,
+  onNavigate, signIn, onSignedIn, onRegistered,
 }: AuthPageProps) {
   const creating = mode === "register";
   const heading = creating ? "Create account" : "Sign in";
@@ -120,6 +149,7 @@ export function AuthPage({
   const [errors, setErrors] = useState<FieldErrors>({});
   const [announcement, setAnnouncement] = useState("");
   const [serverError, setServerError] = useState("");
+  const [requirements, setRequirements] = useState(() => passwordRequirements(""));
 
   useLayoutEffect(() => {
     if (focusField.current) {
@@ -231,7 +261,7 @@ export function AuthPage({
           <span /><span /><span /><span />
         </div>
         <h1 id="auth-heading" tabIndex={-1}>{heading}</h1>
-        {!creating && <p className="armoury__intro">Sign in to play the dungeon.</p>}
+        {!creating && <p className="armoury__intro">{signInPrompt}</p>}
         {createdUsername && (
           <p className="auth-status__created"><strong>Account created.</strong> Sign in with your new username and password.</p>
         )}
@@ -245,8 +275,14 @@ export function AuthPage({
             hint={creating ? "3–24 letters (A–Z), digits or underscores." : undefined} pending={pending}
             onBlur={() => checkField("username", true)} onChange={() => editField("username")} />
           <FieldInput name="password" autocomplete={creating ? "new-password" : "current-password"} error={errors.password}
-            hint={creating ? "15–128 characters. Spaces are allowed." : undefined} pending={pending}
-            onBlur={() => checkField("password", true)} onChange={() => editField("password")} />
+            hint={creating ? `Up to ${maxPasswordLength} characters. Spaces and special characters are allowed.` : undefined}
+            requirements={creating ? requirements : undefined} pending={pending}
+            onBlur={() => checkField("password", true)} onChange={(event) => {
+              if (creating) {
+                setRequirements(passwordRequirements(event.currentTarget.value));
+              }
+              editField("password");
+            }} />
           {creating && (
             <FieldInput name="confirmation" autocomplete="new-password" error={errors.confirmation} pending={pending}
               onBlur={() => checkField("confirmation", true)} onChange={() => editField("confirmation")} />

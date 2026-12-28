@@ -4,6 +4,7 @@ import type { Store } from "express-session";
 import type { Pool } from "pg";
 
 import type { Accounts } from "./db/accounts.js";
+import { loadProfile } from "./db/profileStore.js";
 import { loadActiveRun, loadRun, startRun, submitTurn } from "./dungeon/runs.js";
 import type { AuthConfig } from "./http/authConfig.js";
 import { createAuthRouter } from "./http/authRoutes.js";
@@ -12,12 +13,15 @@ import type { DungeonServices } from "./http/dungeonRoutes.js";
 import { validatePost } from "./http/request.js";
 import { loadSession, loadSessionAccount, requireCsrf, requireUser } from "./http/sessions.js";
 
-export function createDungeonServices(pool: Pool): DungeonServices {
+type Services = DungeonServices & { loadProfile: (ownerId: string) => ReturnType<typeof loadProfile> };
+
+export function createServices(pool: Pool): Services {
   return {
     startRun: startRun.bind(null, pool),
     loadActiveRun: loadActiveRun.bind(null, pool),
     loadRun: loadRun.bind(null, pool),
     submitTurn: submitTurn.bind(null, pool),
+    loadProfile: loadProfile.bind(null, pool),
   };
 }
 
@@ -44,7 +48,7 @@ const handleRequestError: ErrorRequestHandler = (error: unknown, _request, respo
   sendError(response, invalidPath ? "INVALID_INPUT" : "INTERNAL_ERROR");
 };
 
-export function createApp(services: DungeonServices, auth: { config: AuthConfig; accounts: Accounts; store: Store }) {
+export function createApp(services: Services, auth: { config: AuthConfig; accounts: Accounts; store: Store }) {
   const app = express();
   const { config, accounts, store } = auth;
   const secure = config.origin.startsWith("https:");
@@ -59,11 +63,22 @@ export function createApp(services: DungeonServices, auth: { config: AuthConfig;
   });
 
   const checkPost = validatePost(config.origin);
-  app.use(["/api/auth", "/api/dungeon/runs"], loadSession(config, store), loadSessionAccount(accounts, secure));
+  app.use(["/api/auth", "/api/dungeon/runs", "/api/profile"], loadSession(config, store), loadSessionAccount(accounts, secure));
   app.use("/api/auth", checkPost, express.json({ limit: "4kb", strict: false }), handleJsonError,
     createAuthRouter(accounts, secure));
   app.use("/api/dungeon/runs", requireUser, checkPost, requireCsrf,
     express.json({ limit: "1kb", strict: false }), handleJsonError, createDungeonRouter(services));
+  app.get("/api/profile", requireUser, async (request, response) => {
+    if (Object.hasOwn(request.query, "ownerId")) {
+      sendError(response, "INVALID_INPUT");
+      return;
+    }
+    try {
+      response.json(await services.loadProfile(request.authUser!.id));
+    } catch {
+      sendError(response, "READ_FAILED");
+    }
+  });
   app.use((_request, response) => sendError(response, "NOT_FOUND"));
   app.use(handleRequestError);
   return app;

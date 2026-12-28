@@ -54,6 +54,7 @@ function appWith(overrides: Partial<DungeonServices> = {}) {
     loadActiveRun: unexpected,
     loadRun: unexpected,
     submitTurn: unexpected,
+    loadProfile: unexpected,
     ...overrides,
   }, {
     config: testAuthConfig("unused"),

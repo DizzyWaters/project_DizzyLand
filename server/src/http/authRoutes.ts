@@ -22,12 +22,12 @@ function normalizeUsername(value: unknown): string | undefined {
   return /^[A-Za-z0-9_]{3,24}$/.test(username) ? username.toLowerCase() : undefined;
 }
 
-function validPassword(value: unknown): value is string {
+function validPasswordInput(value: unknown): value is string {
   if (typeof value !== "string" || /[\uD800-\uDFFF]/u.test(value)) {
     return false;
   }
   const length = Array.from(value).length;
-  return length >= 15 && length <= 128;
+  return length >= 10 && length <= 128;
 }
 
 function invalidCredentials(response: Response): void {
@@ -63,7 +63,8 @@ export function createAuthRouter(accounts: Accounts, secure: boolean) {
 
   router.post("/register", limitIp(5), async (request, response) => {
     const body: unknown = request.body;
-    if (!hasFields(body, "username", "password") || !validPassword(body.password)) {
+    if (!hasFields(body, "username", "password") || !validPasswordInput(body.password) ||
+        !/\p{L}/u.test(body.password) || !/\p{Nd}/u.test(body.password)) {
       response.status(400).json({ error: { code: "INVALID_INPUT" } });
       return;
     }
@@ -95,7 +96,7 @@ export function createAuthRouter(accounts: Accounts, secure: boolean) {
     next();
   }, limitName, async (request, response) => {
     const password: unknown = request.body.password;
-    if (!validPassword(password)) {
+    if (!validPasswordInput(password)) {
       invalidCredentials(response);
       return;
     }

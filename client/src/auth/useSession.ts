@@ -25,14 +25,14 @@ export function useSession() {
   const [state, setState] = useState<SessionState>({ kind: "checking", session: null });
   const current = useRef(state);
   const checkRequest = useRef<AbortController | null>(null);
-  const gameScope = useRef<AbortController | null>(null);
+  const sessionScope = useRef<AbortController | null>(null);
   const mutation = useRef(false);
   const expired = useRef(false);
   const version = useRef(0);
 
   const publish = useCallback((next: SessionState) => {
-    gameScope.current?.abort();
-    gameScope.current = null;
+    sessionScope.current?.abort();
+    sessionScope.current = null;
     current.current = next;
     setState(next);
   }, []);
@@ -42,7 +42,7 @@ export function useSession() {
     expired.current = false;
     const scope = new AbortController();
     publish({ kind: "ready", session, scope: scope.signal, version: ++version.current });
-    gameScope.current = scope;
+    sessionScope.current = scope;
   }, [publish]);
 
   const loseSession = useCallback((previous: Session | null) => {
@@ -97,7 +97,7 @@ export function useSession() {
     return () => {
       checkRequest.current?.abort();
       checkRequest.current = null;
-      gameScope.current?.abort();
+      sessionScope.current?.abort();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pageshow", onPageShow);
     };
@@ -161,7 +161,7 @@ export function useSession() {
     }
   }
 
-  function onDungeonSessionError(problem: "expired" | "recheck", scope: AbortSignal): void {
+  const onSessionError = useCallback((problem: "expired" | "recheck", scope: AbortSignal): void => {
     if (scope.aborted) {
       return;
     }
@@ -171,7 +171,7 @@ export function useSession() {
       updateRecovery(() => retainRecoveryRun(current.current.session?.user.id));
       void check();
     }
-  }
+  }, [check, loseSession]);
 
-  return { state, check, signIn, signOut, onDungeonSessionError };
+  return { state, check, signIn, signOut, onSessionError };
 }

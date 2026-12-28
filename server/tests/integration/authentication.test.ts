@@ -5,7 +5,7 @@ import { test } from "node:test";
 import argon2 from "argon2";
 import type { Pool, PoolClient } from "pg";
 
-import { createApp, createDungeonServices } from "../../src/app.js";
+import { createApp, createServices } from "../../src/app.js";
 import { createAccounts } from "../../src/db/accounts.js";
 import { readAuthConfig } from "../../src/http/authConfig.js";
 import type { AuthConfig } from "../../src/http/authConfig.js";
@@ -23,7 +23,7 @@ const notFound = { error: { code: "NOT_FOUND" } };
 
 async function withApp(pool: Pool, config: AuthConfig, run: (base: string) => Promise<void>): Promise<void> {
   const store = createSessionStore(pool, config.schema);
-  const app = createApp(createDungeonServices(pool), { config, store, accounts: createAccounts(pool) });
+  const app = createApp(createServices(pool), { config, store, accounts: createAccounts(pool) });
   try {
     await withHttpListener(app, run);
   } finally {
@@ -71,6 +71,84 @@ async function checkMe(base: string, identity: SignedIn): Promise<void> {
   assert.ok(result.csrfToken === identity.csrfToken, "Session token changed unexpectedly.");
   assert.deepEqual(Object.keys(result).sort(), ["csrfToken", "user"]);
 }
+
+test("Profile statistics and recent encounters are private and read-only", { timeout: 20000 }, async (t) => {
+  await freshDatabase("Player profile", async (pool, db, config) => {
+    await withApp(pool, config, async (base) => {
+      const url = new URL("/api/profile", base).href;
+      const empty = { gamesPlayed: 0, victories: 0, defeats: 0, winPercentage: null,
+        hasActiveRun: false, recentEncounters: [] };
+
+      await t.test("anonymous requests are rejected", async () => {
+        assert.deepEqual(await expectJson(url, 401), unauthenticated);
+      });
+
+      await register(base, "profile_first");
+      await register(base, "profile_second");
+      const first = await login(base, "profile_first");
+      const second = await login(base, "profile_second");
+      const profile = (identity: SignedIn) => expectJson(url, 200, { headers: { Cookie: identity.cookie } });
+
+      await t.test("a fresh account has zero totals and an undefined win rate", async () => {
+        assert.deepEqual(await profile(first), empty);
+      });
+
+      await t.test("an active-only account has a run available and zero completed games", async () => {
+        await expectJson(base, 201, authRequest(postJson({ startId: randomUUID() }), first));
+        assert.deepEqual(await profile(first), { ...empty, hasActiveRun: true });
+      });
+
+      async function finishFixture(owner: SignedIn, outcome: "victory" | "defeat", turns: number, day: number) {
+        const runId = `c1000000-0000-4000-8000-${String(turns).padStart(12, "0")}`;
+        const finishedAt = `2026-12-${String(day).padStart(2, "0")}T12:00:00.000Z`;
+        await db.query(`INSERT INTO dungeon_runs
+          (run_id, owner_id, start_id, status, completed_turn, seed, game_version, snapshot, finished_at)
+          VALUES ($1, $2, $3, $4, $5, 'private fixture seed', 'dizzyland-v1', '{}', $6)`,
+          [runId, owner.user.id, randomUUID(), outcome, turns, finishedAt]);
+        return { outcome, completedTurns: turns, finishedAt };
+      }
+
+      const oldVictory = await finishFixture(first, "victory", 2, 1);
+      const defeat = await finishFixture(first, "defeat", 3, 10);
+      const latestVictory = await finishFixture(first, "victory", 4, 12);
+      await t.test("two victories and one defeat round to 67% and exclude the active run", async () => {
+        assert.deepEqual(await profile(first), {
+          gamesPlayed: 3, victories: 2, defeats: 1, winPercentage: 67, hasActiveRun: true,
+          recentEncounters: [latestVictory, defeat, oldVictory],
+        });
+      });
+
+      const sameDateHigh = await finishFixture(first, "victory", 7, 18);
+      const sameDateLow = await finishFixture(first, "defeat", 6, 18);
+      const newer = await finishFixture(first, "victory", 5, 23);
+      const otherDefeat = await finishFixture(second, "defeat", 9, 24);
+      await finishFixture(first, "defeat", 8, 2);
+      const firstExpected = {
+        gamesPlayed: 7, victories: 4, defeats: 3, winPercentage: 57, hasActiveRun: true,
+        recentEncounters: [newer, sameDateHigh, sameDateLow, latestVictory, defeat],
+      };
+      await t.test("recent history returns five entries ordered by finish time and run ID", async () => {
+        assert.deepEqual(await profile(first), firstExpected);
+      });
+
+      await t.test("two authenticated accounts see only their own totals, active run flag and history", async () => {
+        assert.deepEqual(await profile(second), {
+          gamesPlayed: 1, victories: 0, defeats: 1, winPercentage: 0, hasActiveRun: false,
+          recentEncounters: [otherDefeat],
+        });
+        assert.deepEqual(await expectJson(`${url}?ownerId=${first.user.id}`, 400, authRequest({}, second)),
+          { error: { code: "INVALID_INPUT" } });
+        assert.deepEqual(await profile(first), firstExpected);
+        assert.equal((await db.query("SELECT count(*)::integer AS count FROM dungeon_runs")).rows[0].count, 9);
+      });
+
+      await t.test("an expired session can no longer read the profile", async () => {
+        await db.query("UPDATE sessions SET expire = now() - interval '1 minute' WHERE sess->>'userId' = $1", [first.user.id]);
+        assert.deepEqual(await expectJson(url, 401, authRequest({}, first)), unauthenticated);
+      });
+    });
+  });
+});
 
 test("A01 migration preserves legacy active and finished rows, validates restrictive ownership and reserves legacy identity",
   { timeout: 20000 }, async () => {
@@ -139,6 +217,8 @@ test("A02 migration rolls back all authentication objects and preserves existing
 test("A03 registration validates boundaries, handles concurrent duplicates and stores separately salted Argon2id hashes",
   { timeout: 20000 }, async () => {
     await freshDatabase("Registration", async (pool, db, config) => {
+      const minimumPassword = "warrior123";
+      const maximumPassword = "𐐷٣" + "😀".repeat(126);
       assert.equal((await db.query("SELECT 1 FROM users WHERE user_id = $1 AND is_legacy", [legacyId])).rowCount, 1);
       await withApp(pool, config, async (base) => {
         const target = `${authBase(base)}/register`;
@@ -150,20 +230,21 @@ test("A03 registration validates boundaries, handles concurrent duplicates and s
         assert.deepEqual(await duplicate.json(), { error: { code: "USERNAME_UNAVAILABLE", message: "Username unavailable" } });
         assert.ok(attempts.every((response) => !response.headers.has("Set-Cookie")));
         await register(base, "ally");
-        await register(base, "abc", "😀".repeat(15));
-        await register(base, "a".repeat(24), "😀".repeat(128));
+        await register(base, "abc", minimumPassword);
+        await register(base, "a".repeat(24), maximumPassword);
         const limited = await fetch(target, authRequest(postJson({ username: "sixth", password: fixturePassword })));
         assert.equal(limited.status, 429);
         assert.match(limited.headers.get("Retry-After") ?? "", /^[1-9]\d*$/);
         await login(base, "  WARRIOR_1  ");
-        await login(base, "abc", "😀".repeat(15));
-        await login(base, "a".repeat(24), "😀".repeat(128));
+        await login(base, "abc", minimumPassword);
+        await login(base, "a".repeat(24), maximumPassword);
       });
 
       for (const group of [
         [{ username: "ab" }, { username: "x".repeat(25) }, { username: "ñame" }, { username: "in valid" }],
-        [{ password: "😀".repeat(14) }, { password: "😀".repeat(129) }, { password: 5 },
-          { password: "\ud800".repeat(15) }, { email: "fixture@example.invalid" }],
+        [{ password: "𐐷٣" + "😀".repeat(7) }, { password: maximumPassword + "😀" },
+          { password: "٣".repeat(10) }, { password: "warriorⅧxx" }],
+        [{ password: 5 }, { password: "letters123\ud800" }, { email: "fixture@example.invalid" }],
       ]) {
         await withApp(pool, config, async (base) => {
           for (const override of group) {
@@ -188,6 +269,22 @@ test("A03 registration validates boundaries, handles concurrent duplicates and s
       }
     });
   });
+
+test("A04a legacy-policy passwords without a digit still sign in", { timeout: 20000 }, async () => {
+  await freshDatabase("Legacy password compatibility", async (pool, _db, config) => {
+    const accounts = createAccounts(pool);
+    const username = "existing_warrior";
+    const password = "  original passphrase 🔥  ";
+    const hash = await argon2.hash(password, { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
+    assert.equal(await accounts.register(username, hash), true);
+    await withApp(pool, config, async (base) => {
+      const identity = await login(base, username, password);
+      assert.equal(identity.user.username, username);
+    });
+    assert.equal((await accounts.findCredentials(username))?.passwordHash === hash, true,
+      "Signing in must preserve the existing password hash.");
+  });
+});
 
 test("A04 credentials fail generically and login enforces normalized-name and per-IP limits",
   { timeout: 20000 }, async () => {

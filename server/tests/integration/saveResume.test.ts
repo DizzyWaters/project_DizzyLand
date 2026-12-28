@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { Pool, PoolClient } from "pg";
 
-import { createApp, createDungeonServices } from "../../src/app.js";
+import { createApp, createServices } from "../../src/app.js";
 import { createAccounts } from "../../src/db/accounts.js";
 import {
   createDatabasePool,
@@ -295,7 +295,7 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
         type HttpRun = Extract<LoadResult, { kind: "FOUND" }>["run"];
         const config = testAuthConfig(name);
         const store = createSessionStore(applicationPool, name);
-        const app = createApp(createDungeonServices(applicationPool), {
+        const app = createApp(createServices(applicationPool), {
           config, store, accounts: createAccounts(applicationPool),
         });
         try {
