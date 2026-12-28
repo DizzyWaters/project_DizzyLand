@@ -1,6 +1,6 @@
 # Fantasy Gaming Platform
 
-DizzyLand is a fantasy-themed gaming platform with a responsive homepage and one playable turn-based dungeon encounter. The local Express API creates, advances and restores runs in PostgreSQL.
+DizzyLand is a fantasy-themed gaming platform with a responsive homepage and one playable turn-based dungeon encounter. Players sign in to create, advance and restore their own PostgreSQL saves.
 
 ## Start here
 
@@ -13,7 +13,15 @@ DizzyLand is a fantasy-themed gaming platform with a responsive homepage and one
 
 **Home** (`/`) introduces the Training Dungeon with original artwork from *The Warrior* identity. On desktop, the title and play link sit over the wide illustration. On phones, a dedicated crop appears above the copy. The shared header includes the shield emblem, the DizzyLand wordmark, and an indicator for the current page.
 
-**Play** and **Play Dungeon** open `/play`, where you can choose **Start** or **Continue**. The wordmark and **Home** return to the homepage. Direct visits, refresh, Back and Forward are supported. Returning to Play preserves the saved run and any pending recovery information.
+**Play** and **Play Dungeon** open `/play`. The app checks your session before showing the dungeon. It sends signed-out players to **Sign in** and remembers Play as the destination through registration and sign-in. Home and both forms are public. Direct visits, refresh, Back and Forward are supported.
+
+## Accounts and sessions
+
+1. Open **Sign in** and choose **Create account**. Use 3–24 ASCII letters, digits or underscores for your username. The app trims it and converts it to lowercase. Enter and confirm a password of 15–128 Unicode code points. Spaces are preserved.
+2. After **Account created**, sign in with your new username and password. Sign-in opens Play if you requested it or Home otherwise.
+3. Choose **Sign out** beside your username. After confirmation, the app clears the board and tab recovery hints and returns Home. If sign-out is unconfirmed, use **Retry sign out**.
+
+Passwords are stored as salted Argon2id hashes. A signed HttpOnly, SameSite=Lax cookie identifies the PostgreSQL session. Sessions expire after 30 minutes idle or eight hours from login. The browser keeps the CSRF token in React memory.
 
 ## First playable milestone
 
@@ -25,18 +33,19 @@ The [run service](server/src/dungeon/runs.ts) generates and saves a seed and ini
 
 An accepted move updates the snapshot and advances the turn in one conditional write. The write requires the correct owner, run ID and expected turn, and the service returns gameplay events after PostgreSQL confirms it. If two requests try to advance the same turn, at most one commits. After a lost reply, an exact-run read recovers the last committed state, including victory or defeat, without replaying the action.
 
-The API uses one server-selected test player on loopback. Account authentication, sessions, the full dungeon, equipment, private history and a public guide come later.
+The API uses the signed-in account UUID as the owner. Each account can start or continue one active run. A second account cannot read or advance it.
 
 ## Repository map
 
 | Directory | Responsibility |
 | --- | --- |
 | [client/src](client/src/) | React application, shared navigation and responsive homepage |
+| [client/src/auth](client/src/auth/) | The Armoury forms, authentication API and session state |
 | [client/src/dungeon](client/src/dungeon/) | React, TypeScript, input, API calls and the replaceable CSS Grid board |
 | [client/src/assets/dungeon](client/src/assets/dungeon/) | Four static WebP images for the Warrior, Zombie, dungeon floor and wall |
-| [client/src/assets/platform](client/src/assets/platform/) | Original wide and mobile homepage WebPs and the shield emblem |
+| [client/src/assets/platform](client/src/assets/platform/) | Homepage and Armoury WebPs and the platform shield emblem |
 | [client/src/styles](client/src/styles/) | Shared and homepage SCSS |
-| [server/src/http](server/src/http/) | Express routes for creating, reading and advancing runs |
+| [server/src/http](server/src/http/) | Express authentication, session guards and dungeon routes |
 | [server/src/dungeon](server/src/dungeon/) | Run coordination and a pure TypeScript engine |
 | [server/src/db](server/src/db/) and [server/sql](server/sql/) | PostgreSQL access and schema |
 | [server/tests](server/tests/) | Engine, HTTP and PostgreSQL integration checks |
@@ -98,7 +107,9 @@ psql -X -h 127.0.0.1 -p 5432 -U dizzyland_dev -d dizzyland_dev -W \
   -c 'SELECT current_database(), current_user, version();'
 ```
 
-The [environment template](server/.env.example) contains `PGHOST` and `PGPORT` for the connection address, `PGDATABASE` and `PGUSER` for the database and login role, and an empty `PGPASSWORD` placeholder. From the repository root, create the private copy and verify its permissions and Git exclusion.
+### Private server configuration
+
+Copy the [environment template](server/.env.example) once from the repository root. The command keeps any existing file and creates a new copy with mode `0600`.
 
 ```bash
 (
@@ -107,32 +118,25 @@ The [environment template](server/.env.example) contains `PGHOST` and `PGPORT` f
   umask 077
   set -o noclobber
   cat server/.env.example > server/.env
-  test -O server/.env
-  test "$(stat -c '%a' -- server/.env)" = 600
-  git check-ignore -v -- server/.env
+  git check-ignore -- server/.env
 )
 ```
 
-After those checks pass, enter the password privately in a local editor. The integration command uses native Node.js `--env-file=.env` loading from `server/`. The pure engine toolchain can be checked without PostgreSQL or `server/.env`.
+Set the values in the ignored `server/.env` file with a local editor.
 
-### Install the initial game schema
+| Variables | Configuration |
+| --- | --- |
+| `PGHOST`, `PGPORT` | `127.0.0.1` and `5432` for the local development database |
+| `PGDATABASE`, `PGUSER`, `PGPASSWORD` | Development database, dedicated login role and its private password |
+| `PGSCHEMA` | Optional application schema. Defaults to `public`. |
+| `APP_ORIGIN` | Exact browser origin, without a trailing slash. Set `http://127.0.0.1:5173` for the commands below. |
+| `SESSION_SECRET` | Persistent signing secret. Generate at least 32 random bytes locally and encode them as base64url. Node's `randomBytes(32).toString("base64url")` can generate the value. |
 
-Install [the schema](server/sql/schema.sql) once per local development database. From the repository root, confirm the target is `dizzyland_dev` at `127.0.0.1:5432` and the role `dizzyland_dev` has `USAGE` and `CREATE` on `public`. The object check should return zero rows. Stop if it finds an existing object.
+Keep `APP_ORIGIN` in sync with the browser URL. HTTP is allowed on loopback. An HTTPS origin uses a Secure session cookie and requires an HTTPS reverse proxy for the loopback API.
 
-```bash
-psql -X -h 127.0.0.1 -p 5432 -U dizzyland_dev -d dizzyland_dev -W \
-  -c "SELECT current_database(), current_user, inet_server_addr(), inet_server_port(),
-           has_schema_privilege('public', 'USAGE') AS can_use,
-           has_schema_privilege('public', 'CREATE') AS can_create;" \
-  -c "SELECT name FROM (VALUES
-         ('public.dungeon_runs'), ('public._dungeon_runs'),
-         ('public.dungeon_runs_pkey'), ('public.dungeon_runs_owner_start_key'),
-         ('public.dungeon_runs_one_active_per_owner')
-       ) AS objects(name)
-       WHERE to_regclass(name) IS NOT NULL OR to_regtype(name) IS NOT NULL;"
-```
+### Install or upgrade the database schema
 
-Apply the file in one transaction with an explicit `public` search path. A SQL error rolls back the transaction.
+In an empty development schema, apply [schema.sql](server/sql/schema.sql) first. Use the verified database and login from the previous section. The role needs `USAGE` and `CREATE` on the application schema.
 
 ```bash
 psql -X -h 127.0.0.1 -p 5432 -U dizzyland_dev -d dizzyland_dev -W \
@@ -140,11 +144,21 @@ psql -X -h 127.0.0.1 -p 5432 -U dizzyland_dev -d dizzyland_dev -W \
   --command='SET LOCAL search_path TO public' --file=server/sql/schema.sql
 ```
 
-Reconnect independently to inspect `public.dungeon_runs`. A fresh installation should have nine columns, nine constraints, three indexes, the owner `dizzyland_dev`, and zero rows. In `psql`, use `\d public.dungeon_runs` to inspect the definition and `SELECT count(*) FROM public.dungeon_runs;` to check the row count.
+For an existing pre-authentication database, stop application writes, verify the target and current run owners, and create a private custom-format backup with `pg_dump --format=custom`. Confirm that it is nonempty and readable with `pg_restore --list`.
+
+For either setup, apply [001_authentication.sql](server/sql/001_authentication.sql) once in the same schema. This file manages its own transaction.
+
+```bash
+psql -X -h 127.0.0.1 -p 5432 -U dizzyland_dev -d dizzyland_dev -W \
+  --set=ON_ERROR_STOP=1 --command='SET search_path TO public' \
+  --file=server/sql/001_authentication.sql
+```
+
+The migration adds users, sessions and the dungeon ownership foreign key while preserving existing run rows and indexes. It rolls back if a run has an unknown owner. Existing test-player saves stay with a locked legacy account. Verify the tables, ownership and row counts from a new connection before restarting the app.
 
 ### Start the Express API
 
-After installing the server dependencies and the schema, make sure PostgreSQL is running and `server/.env` is configured. With NVM loaded, run these commands from the repository root.
+After installing the dependencies and applying the schema and authentication migration, make sure PostgreSQL is running and `server/.env` is configured. With NVM loaded, run these commands from the repository root.
 
 ```bash
 nvm use
@@ -154,32 +168,22 @@ npm run dev
 
 The command compiles TypeScript, loads `server/.env` and listens at `http://127.0.0.1:3000`. Press Ctrl+C to stop the server.
 
-### Try the REST endpoints
+### REST API
+
+Every POST uses JSON and the configured `Origin`. Login returns a session cookie and CSRF token. Send the cookie for protected requests and include `X-CSRF-Token` on authenticated logout and dungeon writes.
 
 | Method and path | Request and success response |
 | --- | --- |
-| `POST /api/dungeon/runs` | Send a UUID as `startId`. Returns `201` for a new run or `200` with the saved run on retry. |
-| `GET /api/dungeon/runs/active` | Returns `200` with the active run or `{"run":null}`. |
-| `GET /api/dungeon/runs/{runId}` | Returns `200` with the exact active or finished run. |
-| `POST /api/dungeon/runs/{runId}/turns` | Send the current `turn` as `expectedTurn` and one of `up`, `down`, `left` or `right` as `direction`. Returns `200` with the saved run and ordered gameplay events. |
+| `POST /api/auth/register` | Send `username` and `password`. Returns `201`. |
+| `POST /api/auth/login` | Send `username` and `password`. Returns `200` with `user` and `csrfToken`. |
+| `GET /api/auth/me` | Returns `200` with the signed-in user and token, or `{"user":null}`. |
+| `POST /api/auth/logout` | Send an empty JSON object. Returns `204`. |
+| `POST /api/dungeon/runs` | Send a UUID as `startId`. Returns `201` for a new run or `200` on retry. |
+| `GET /api/dungeon/runs/active` | Returns `200` with the account's active run or `{"run":null}`. |
+| `GET /api/dungeon/runs/{runId}` | Returns `200` with the account's exact active or finished run. |
+| `POST /api/dungeon/runs/{runId}/turns` | Send `expectedTurn` and a direction. Returns `200` with the saved run and ordered events. |
 
-With the server running, try these requests from another Bash terminal. Replace `RUN_ID_FROM_RESPONSE` with the returned `runId` and use the returned turn number when continuing an existing run. The example move assumes a fresh run.
-
-```bash
-api=http://127.0.0.1:3000/api/dungeon/runs
-start_id=$(node -p 'require("node:crypto").randomUUID()')
-curl -siS -H 'Content-Type: application/json' -d "{\"startId\":\"$start_id\"}" "$api"
-curl -siS "$api/active"
-
-run_id='RUN_ID_FROM_RESPONSE'
-curl -siS "$api/$run_id"
-curl -siS -H 'Content-Type: application/json' \
-  -d '{"expectedTurn":0,"direction":"up"}' "$api/$run_id/turns"
-```
-
-Run responses include the map, both fighters' positions and HP, the completed turn and the game status. Error responses include a stable code under `error.code`. A different start while a run is active returns `409 ACTIVE_RUN_EXISTS`. A blocked move returns `422 MOVE_BLOCKED`.
-
-Retry an unresolved start with its original `startId`. On `409 STALE_TURN`, `503 SAVE_UNKNOWN` or a lost turn reply, read the exact run ID before deciding on another action. Never replay the old direction against a newer turn.
+The dungeon API returns `401` without a valid session and `404` for an unavailable run ID, including a run owned by another account. Error bodies use `error.code`. After a lost turn reply or `STALE_TURN`, read the exact run before deciding on another action.
 
 ### Check, build, and test
 
@@ -193,19 +197,16 @@ Run these commands from `server/`.
 | `npm run test:engine` | Compiles to a fresh directory under `server/build/`, runs the compiled tests with Node.js, and removes that run's output on exit. |
 | `npm run test:http` | Tests the Express API with native fetch, a temporary loopback listener and controlled service responses. |
 | `npm test` | Runs the engine regression and HTTP suites without PostgreSQL. |
-| `DIZZYLAND_INTEGRATION_TEST=1 npm run test:integration` | Runs the persistence and HTTP integration checks in a fresh PostgreSQL schema. |
+| `npm run test:integration` | Runs authentication and persistence checks in disposable PostgreSQL schemas with the explicit opt-in below. |
 
 Git ignores installed dependencies in `node_modules/` and generated output in `build/`. The manifest, lockfile, and source files provide the inputs needed to recreate them.
 
 The [engine tests](server/tests/engine/) cover map layout, movement, combat, and turn outcomes. They also verify deterministic spawn and damage selection, replay, and in-memory restoration. [`toolchain.test.ts`](server/tests/engine/toolchain.test.ts) uses [`double.ts`](server/tests/engine/double.ts) as a small compilation and testing check. [`test-engine.sh`](server/scripts/test-engine.sh) keeps each test run separate from earlier build output and fails if it discovers no compiled test files.
 
-The [integration tests](server/tests/integration/saveResume.test.ts) require the explicit `DIZZYLAND_INTEGRATION_TEST=1` opt-in and a private `server/.env` configured for `dizzyland_dev` at `127.0.0.1:5432` with the restricted `dizzyland_dev` login. The role needs permission to create a schema in that database. The suite verifies the connection, applies the schema to a fresh `dizzyland_it_…` schema with no `public` fallback, and removes its verified test objects at teardown. The permanent table can be installed independently of the test suite.
-
-To run only the HTTP-to-PostgreSQL flow, use the same opt-in with these filters.
+The [authentication](server/tests/integration/authentication.test.ts) and [persistence](server/tests/integration/saveResume.test.ts) integration tests require a disposable PostgreSQL instance at `127.0.0.1:55432`. Use a database and restricted login named `dizzyland_test`. The role needs permission to create schemas in that database. Use a separate private, temporary environment file containing the five `PG` connection settings listed above, with the disposable target and its test password. The suite creates and removes isolated schemas without a `public` fallback.
 
 ```bash
-DIZZYLAND_INTEGRATION_TEST=1 npm run test:integration -- \
-  --test-name-pattern='^Isolated PostgreSQL persistence' --test-skip-pattern='P[0-9][0-9]'
+DIZZYLAND_INTEGRATION_TEST=1 DIZZYLAND_TEST_ENV_FILE=/path/to/temporary-test.env npm run test:integration
 ```
 
 ## Client development setup
@@ -223,7 +224,7 @@ npm ci --include=dev --include=optional --ignore-scripts --no-audit --no-fund
 
 ### Play in the browser
 
-Install both packages, configure the local database and apply the initial schema using the [server development setup](#server-development-setup). From the repository root, start the API and client in separate terminals with NVM loaded.
+Install both packages, configure the local database and apply the schema and authentication migration using the [server development setup](#server-development-setup). From the repository root, start the API and client in separate terminals with NVM loaded.
 
 Run the API on `127.0.0.1:3000`.
 
@@ -239,7 +240,7 @@ nvm use
 npm --prefix client run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-Open the [DizzyLand homepage](http://127.0.0.1:5173/) and choose **Play Dungeon**. Vite serves both routes and forwards `/api` requests to Express in development and preview. Keep the API and PostgreSQL running while you play. A separate static host needs to serve the client entry point for direct visits to `/play`.
+Open the [DizzyLand homepage](http://127.0.0.1:5173/) and choose **Play Dungeon**. Create an account and sign in when prompted. Vite forwards `/api` to Express in development and preview. A separate static host needs to serve the client entry point for direct visits to `/play`, `/login` and `/register`.
 
 ### Controls and saved progress
 
@@ -248,9 +249,13 @@ Open the [DizzyLand homepage](http://127.0.0.1:5173/) and choose **Play Dungeon*
 - While a move is pending, the board and health show the last confirmed state. The server saves an accepted turn before the client updates the board, health and latest exchange.
 - Victory and defeat show the final board and health. An **×** marks the fallen fighter's tile. Select **Start new run** to play again.
 
-The browser stores only per-tab recovery hints in `sessionStorage`. Refreshing a tab with a retained run ID reads that exact run, including a finished result. A fresh tab can find the active run through **Continue**. After a confirmed save failure, you can retry the move or choose another direction. An uncertain save pauses movement while the client checks the exact run. **Check again** only reads the save. If the run is still active at the original turn, an explicit retry sends the same move against that turn. **Retry start** reuses the original start ID and preserves any existing active run.
+The browser keeps account-scoped recovery hints in the current tab. **Continue** finds the account's active save. When a session expires, the board is hidden and the tab retains only the prior account's run ID for recovery. Signing back in as that player reads the exact committed turn, including a finished result. Interrupted moves require a deliberate action after recovery.
 
-The browser milestone covers one map and one local test player. Finished runs are discoverable only with a retained run ID. Reload restores the board, health and turn, while the latest exchange is available from the live turn response. Character animation and further gameplay refinements are deferred.
+### Current limitations
+
+- The playable dungeon has one map, one Warrior and one Zombie. Each account has one active save. Finished runs are discoverable only with a retained run ID. Reload restores the board, health and turn. The latest exchange is available in the live turn response.
+- Accounts use username and password. Email registration, password recovery, profiles, statistics and a history screen are deferred.
+- Rate-limit counters are in memory on a single server and reset when it restarts. The documented setup is for local development.
 
 ### Check, build, and preview
 
@@ -260,7 +265,7 @@ React renders the page, TypeScript checks the code, Vite serves and bundles it, 
 | --- | --- |
 | `npm run typecheck` | Checks the client with strict TypeScript settings and emits no files. |
 | `npm run build` | Runs type checking first, then generates HTML, JavaScript, and CSS in the ignored `client/dist/` directory. |
-| `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort` | Serves an existing production build at `http://127.0.0.1:4173/`. Run the build first. |
+| `npm run preview -- --host 127.0.0.1 --port 5173 --strictPort` | Serves an existing production build at the configured development origin. Build first and stop the Vite development server before starting preview. |
 
 Preview uses the same API and database as development. Press Ctrl+C in the terminal running either server to stop it.
 

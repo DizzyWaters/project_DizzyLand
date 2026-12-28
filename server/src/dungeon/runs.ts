@@ -9,8 +9,6 @@ import type { Direction, DungeonMap, Enemy, GameState, GameStatus, Player, Playe
 import { resolveTurn } from "./engine/turn.js";
 import { deriveCombatRolls, deriveZombieSpawn } from "./randomness.js";
 
-export const LOCAL_DEVELOPMENT_OWNER_ID = "d2000000-0000-4000-8000-000000000001";
-
 const GAME_VERSION = "dizzyland-v1";
 const WARRIOR_START = { x: 0, y: 1 };
 const WARRIOR_MAX_HP = 12;

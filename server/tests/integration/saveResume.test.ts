@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -8,22 +7,27 @@ import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 
 import { createApp, createDungeonServices } from "../../src/app.js";
+import { createAccounts } from "../../src/db/accounts.js";
 import {
   createDatabasePool,
   databaseErrorCode,
-  readDatabaseConfig,
 } from "../../src/db/connection.js";
-import type { DatabaseConfig } from "../../src/db/connection.js";
 import { findById, insertRun, saveTurnIfCurrent } from "../../src/db/runStore.js";
 import { createInitialState, TRAINING_MAP, ZOMBIE_SPAWNS } from "../../src/dungeon/engine/map.js";
 import type { Direction, GameState, PlayerAction } from "../../src/dungeon/engine/state.js";
 import { resolveTurn } from "../../src/dungeon/engine/turn.js";
 import { deriveCombatRolls, deriveZombieSpawn } from "../../src/dungeon/randomness.js";
-import { loadActiveRun, loadRun, LOCAL_DEVELOPMENT_OWNER_ID, startRun, submitTurn } from "../../src/dungeon/runs.js";
+import { loadActiveRun, loadRun, startRun, submitTurn } from "../../src/dungeon/runs.js";
 import type { LoadResult, StartResult, SubmitResult } from "../../src/dungeon/runs.js";
-import { expectJson, postJson, withHttpListener } from "../http/listener.js";
-
-const SCHEMA_NAME = /^dizzyland_it_[0-9a-f]{24}$/;
+import { createSessionStore } from "../../src/http/sessions.js";
+import { authRequest, login, register, testAuthConfig } from "../http/authClient.js";
+import { expectJson as fetchJson, postJson, withHttpListener } from "../http/listener.js";
+import {
+  checked, cleanSchema, createTestSchema, findSchema, findTable, installDungeon, integrationConfig,
+  isolatedPool, migrateAuthentication, requireIntegrationTarget, schemaIdentifier, seedOwner,
+  verifyIsolatedSession, verifySession,
+} from "./isolatedDatabase.js";
+import type { ObjectIdentity } from "./isolatedDatabase.js";
 const LOCK_TIMEOUT_MS = 5000;
 const VERSION = "dizzyland-v1";
 const FIXTURE_SEED = "Rīga";
@@ -36,53 +40,6 @@ const TURN_TWO_SNAPSHOT = {
   player: { ...FIXTURE_SNAPSHOT.player, hp: 12 },
   enemy: { ...FIXTURE_SNAPSHOT.enemy, hp: 10 },
 };
-
-function requireIntegrationTarget(mode: string | undefined, config: DatabaseConfig): void {
-  if (mode !== "1") {
-    throw new Error("Set DIZZYLAND_INTEGRATION_TEST=1 to run PostgreSQL integration tests.");
-  }
-  if (
-    config.host !== "127.0.0.1" || config.port !== 5432 ||
-    config.database !== "dizzyland_dev" || config.user !== "dizzyland_dev"
-  ) {
-    throw new Error("Integration tests require the approved local PostgreSQL target.");
-  }
-}
-
-function integrationConfig(): DatabaseConfig {
-  const config = readDatabaseConfig();
-  requireIntegrationTarget(process.env.DIZZYLAND_INTEGRATION_TEST, config);
-  return config;
-}
-
-async function verifySession(db: Pool | PoolClient): Promise<number> {
-  const { rows: [session] } = await db.query<{
-    matches: boolean;
-    version: number;
-  }>(`
-    SELECT current_database() = $1 AND current_user = $2 AND session_user = $2
-        AND host(inet_server_addr()) = $3 AND inet_server_port() = $4
-        AND EXISTS (
-          SELECT FROM pg_roles WHERE rolname = current_user
-            AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
-        ) AS matches,
-      current_setting('server_version_num')::integer AS version
-  `, ["dizzyland_dev", "dizzyland_dev", "127.0.0.1", 5432]);
-  assert.equal(session.matches, true, "Connected PostgreSQL identity differs from the approved test target.");
-  return session.version;
-}
-
-// Keep PostgreSQL diagnostics that can include connection details or row data out of test output.
-async function checked<T>(operation: string, run: () => Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } catch (error) {
-    if (error instanceof assert.AssertionError) {
-      throw error;
-    }
-    throw new Error(`${operation} failed (${databaseErrorCode(error)}).`);
-  }
-}
 
 test("P01 compiled driver round-trips text, UUID and JSONB", { timeout: 10000 }, async (t) => {
   const pool = createDatabasePool(integrationConfig());
@@ -103,99 +60,6 @@ test("P01 compiled driver round-trips text, UUID and JSONB", { timeout: 10000 },
     await pool.end();
   }
 });
-
-interface ObjectIdentity {
-  oid: string;
-  owner: string;
-}
-
-function schemaIdentifier(schema: string): string {
-  assert.match(schema, SCHEMA_NAME);
-  return `"${schema}"`;
-}
-
-async function findSchema(client: PoolClient, schema: string) {
-  const { rows } = await client.query<ObjectIdentity>(
-    "SELECT oid::text, pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname = $1",
-    [schema],
-  );
-  return rows.at(0);
-}
-
-async function createTestSchema(client: PoolClient, schema: string): Promise<ObjectIdentity> {
-  const identifier = schemaIdentifier(schema);
-  if (await findSchema(client, schema)) {
-    throw new Error("Integration schema already exists.");
-  }
-  await client.query(`CREATE SCHEMA ${identifier}`);
-  const created = await findSchema(client, schema);
-  assert.ok(created && created.owner === "dizzyland_dev", "The created schema owner could not be verified.");
-  return created;
-}
-
-async function findTable(client: PoolClient, schema: ObjectIdentity) {
-  const { rows } = await client.query<ObjectIdentity & { kind: string }>(`
-    SELECT oid::text, pg_get_userbyid(relowner) AS owner, relkind AS kind
-    FROM pg_class WHERE relnamespace = $1::oid AND relname = 'dungeon_runs'
-  `, [schema.oid]);
-  return rows.at(0);
-}
-
-function isolatedPool(config: DatabaseConfig, schema: string): Pool {
-  schemaIdentifier(schema);
-  return createDatabasePool(
-    config,
-    `-c search_path=${schema} -c statement_timeout=12000 -c idle_in_transaction_session_timeout=15000`,
-  );
-}
-
-async function verifyIsolatedSession(
-  client: PoolClient,
-  schema: string,
-  table?: ObjectIdentity,
-): Promise<number> {
-  await verifySession(client);
-  const { rows: [session] } = await client.query<{
-    isolated: boolean;
-    read_committed: boolean;
-    table_oid: string | null;
-    pid: number;
-  }>(`
-    SELECT current_setting('search_path') = $1 AND current_schema() = $1
-      AND current_schemas(false) = ARRAY[$1::name] AS isolated,
-      current_setting('transaction_isolation') = 'read committed' AS read_committed,
-      to_regclass('dungeon_runs')::oid::text AS table_oid,
-      pg_backend_pid() AS pid
-  `, [schema]);
-  assert.equal(session.isolated, true, "Connection has an unexpected application search path.");
-  assert.equal(session.read_committed, true, "Integration queries require Read Committed isolation.");
-  assert.equal(session.table_oid, table?.oid ?? null, "Connection resolves an unexpected dungeon_runs table.");
-  return session.pid;
-}
-
-async function cleanSchema(
-  control: PoolClient,
-  name: string,
-  schema: ObjectIdentity,
-  table?: ObjectIdentity,
-): Promise<void> {
-  const identifier = schemaIdentifier(name);
-  await control.query("BEGIN");
-  try {
-    assert.deepEqual(await findSchema(control, name), schema, "Cleanup schema identity or owner changed.");
-    assert.deepEqual(await findTable(control, schema), table, "Cleanup table identity or owner changed.");
-    if (table) {
-      await control.query(`DROP TABLE ${identifier}.dungeon_runs RESTRICT`);
-    }
-    await control.query(`DROP SCHEMA ${identifier} RESTRICT`);
-    await control.query("COMMIT");
-  } catch (error) {
-    await control.query("ROLLBACK");
-    throw error;
-  }
-  assert.equal(await findSchema(control, name), undefined, "Test schema still exists after cleanup.");
-  assert.equal(await findTable(control, schema), undefined, "Test table still exists after cleanup.");
-}
 
 function sameValue(actual: unknown, expected: unknown, message: string): void {
   assert.ok(isDeepStrictEqual(actual, expected), message);
@@ -224,7 +88,7 @@ async function addFixture(client: PoolClient, options: {
   snapshot?: object;
   finished?: boolean;
 } = {}): Promise<FixtureIds> {
-  const ownerId = options.owner ?? randomUUID();
+  const ownerId = await seedOwner(client, options.owner);
   const runId = randomUUID();
   const startId = randomUUID();
   await client.query(`
@@ -339,7 +203,7 @@ async function competeWithHeldInsert(
   sameStart: boolean,
   commit: boolean,
 ) {
-  const ownerId = randomUUID();
+  const ownerId = await seedOwner(writer);
   const originalStart = randomUUID();
   const contenderStart = sameStart ? originalStart : randomUUID();
   const runId = randomUUID();
@@ -412,13 +276,13 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
       const a = await applicationPool.connect();
       clients.push(a);
       const pidA = await verifyIsolatedSession(a, name);
-      const sql = await readFile("sql/schema.sql", "utf8");
       tableAttempted = true;
-      await a.query(sql);
+      await installDungeon(a);
       const createdTable = await findTable(admin, createdSchema);
       assert.ok(createdTable?.kind === "r" && createdTable.owner === createdSchema.owner);
       await verifyIsolatedSession(a, name, createdTable);
       table = createdTable;
+      await migrateAuthentication(a);
 
       await t.test("HTTP PostgreSQL start, move and recover by exact ID", async (subtest) => checked("HTTP PostgreSQL", async () => {
         const available = await applicationPool.connect();
@@ -429,72 +293,85 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
         }
 
         type HttpRun = Extract<LoadResult, { kind: "FOUND" }>["run"];
-        await withHttpListener(createApp(createDungeonServices(applicationPool)), async (base) => {
-          const start = postJson({ startId: randomUUID() });
-          const created = await expectJson(base, 201, start) as { run: HttpRun };
-          const initial = created.run;
-          const spawn = ZOMBIE_SPAWNS.find(({ x, y }) => initial.enemy.position.x === x && initial.enemy.position.y === y);
-          assert.ok(spawn, "Zombie must spawn on an approved tile.");
-          assert.match(initial.runId, /^[0-9a-f-]{36}$/);
-          assert.deepEqual(created, {
-            run: {
-              runId: initial.runId, map: TRAINING_MAP, turn: 0, status: "active",
-              player: { kind: "warrior", position: { x: 0, y: 1 }, hp: 12 },
-              enemy: { kind: "zombie", position: spawn, hp: 10 },
-            },
-          });
-          const exact = `${base}/${initial.runId}`;
-          const turns = `${exact}/turns`;
-          assert.deepEqual(await expectJson(base, 200, start), created);
-          assert.deepEqual(await expectJson(`${base}/active`, 200), created);
-          assert.deepEqual(await expectJson(exact, 200), created);
-
-          const firstTurn = postJson({ expectedTurn: 0, direction: "up" });
-          const first = await expectJson(turns, 200, firstTurn) as { run: HttpRun };
-          const playerPosition = { x: 0, y: 0 };
-          const enemyPosition = { x: 3, y: spawn.y === 2 ? 2 : 0 };
-          assert.deepEqual(first, {
-            run: {
-              ...initial, turn: 1,
-              player: { ...initial.player, position: playerPosition },
-              enemy: { ...initial.enemy, position: enemyPosition },
-            },
-            events: [
-              { type: "move", actor: "warrior", from: initial.player.position, to: playerPosition },
-              { type: "move", actor: "zombie", from: initial.enemy.position, to: enemyPosition },
-            ],
-          });
-          assert.deepEqual(await expectJson(turns, 409, firstTurn), { error: { code: "STALE_TURN" } });
-          assert.deepEqual(await expectJson(exact, 200), { run: first.run });
-          assert.equal((await findById(a, LOCAL_DEVELOPMENT_OWNER_ID, initial.runId))?.turn, 1);
-          assert.deepEqual(await expectJson(base, 200, start), { run: first.run });
-
-          async function advance(run: HttpRun, direction: Direction): Promise<HttpRun> {
-            const result = await expectJson(turns, 200,
-              postJson({ expectedTurn: run.turn, direction })) as { run: HttpRun };
-            assert.equal(result.run.turn, run.turn + 1);
-            return result.run;
-          }
-
-          let current = await advance(first.run, "right");
-          // Approach a bottom-row spawn from the middle row, then attack down.
-          const attack = spawn.y === 2 ? "down" : "right";
-          if (attack === "down") {
-            current = await advance(current, "down");
-          }
-          for (let hits = 0; hits < 4 && current.status === "active"; hits += 1) {
-            current = await advance(current, attack);
-          }
-          assert.ok(current.status === "victory" || current.status === "defeat");
-          assert.deepEqual(await expectJson(exact, 200), { run: current });
-          assert.deepEqual(await expectJson(`${base}/active`, 200), { run: null });
-          assert.deepEqual(await expectJson(turns, 409, postJson({ expectedTurn: current.turn, direction: attack })),
-            { error: { code: "RUN_FINISHED" } });
-          subtest.diagnostic("Create 201, retry 200, active and exact reads 200 at turn 0; " +
-            "move 200 at turn 1, stale repeat 409, exact recovery 200 at turn 1.");
-          subtest.diagnostic(`Terminal exact read 200 at turn ${current.turn} (${current.status}, ` +
-            `Warrior/Zombie HP ${current.player.hp}/${current.enemy.hp}); active 200 with null, late turn 409.`);
+        const config = testAuthConfig(name);
+        const store = createSessionStore(applicationPool, name);
+        const app = createApp(createDungeonServices(applicationPool), {
+          config, store, accounts: createAccounts(applicationPool),
         });
+        try {
+          await withHttpListener(app, async (base) => {
+            await register(base, "resume_player");
+            const signedIn = await login(base, "resume_player");
+            const expectJson: typeof fetchJson = (url, status, init) =>
+              fetchJson(url, status, authRequest(init, signedIn));
+            const start = postJson({ startId: randomUUID() });
+            const created = await expectJson(base, 201, start) as { run: HttpRun };
+            const initial = created.run;
+            const spawn = ZOMBIE_SPAWNS.find(({ x, y }) => initial.enemy.position.x === x && initial.enemy.position.y === y);
+            assert.ok(spawn, "Zombie must spawn on an approved tile.");
+            assert.match(initial.runId, /^[0-9a-f-]{36}$/);
+            assert.deepEqual(created, {
+              run: {
+                runId: initial.runId, map: TRAINING_MAP, turn: 0, status: "active",
+                player: { kind: "warrior", position: { x: 0, y: 1 }, hp: 12 },
+                enemy: { kind: "zombie", position: spawn, hp: 10 },
+              },
+            });
+            const exact = `${base}/${initial.runId}`;
+            const turns = `${exact}/turns`;
+            assert.deepEqual(await expectJson(base, 200, start), created);
+            assert.deepEqual(await expectJson(`${base}/active`, 200), created);
+            assert.deepEqual(await expectJson(exact, 200), created);
+
+            const firstTurn = postJson({ expectedTurn: 0, direction: "up" });
+            const first = await expectJson(turns, 200, firstTurn) as { run: HttpRun };
+            const playerPosition = { x: 0, y: 0 };
+            const enemyPosition = { x: 3, y: spawn.y === 2 ? 2 : 0 };
+            assert.deepEqual(first, {
+              run: {
+                ...initial, turn: 1,
+                player: { ...initial.player, position: playerPosition },
+                enemy: { ...initial.enemy, position: enemyPosition },
+              },
+              events: [
+                { type: "move", actor: "warrior", from: initial.player.position, to: playerPosition },
+                { type: "move", actor: "zombie", from: initial.enemy.position, to: enemyPosition },
+              ],
+            });
+            assert.deepEqual(await expectJson(turns, 409, firstTurn), { error: { code: "STALE_TURN" } });
+            assert.deepEqual(await expectJson(exact, 200), { run: first.run });
+            assert.equal((await findById(a, signedIn.user.id, initial.runId))?.turn, 1);
+            assert.deepEqual(await expectJson(base, 200, start), { run: first.run });
+
+            async function advance(run: HttpRun, direction: Direction): Promise<HttpRun> {
+              const result = await expectJson(turns, 200,
+                postJson({ expectedTurn: run.turn, direction })) as { run: HttpRun };
+              assert.equal(result.run.turn, run.turn + 1);
+              return result.run;
+            }
+
+            let current = await advance(first.run, "right");
+            // Approach a bottom-row spawn from the middle row, then attack down.
+            const attack = spawn.y === 2 ? "down" : "right";
+            if (attack === "down") {
+              current = await advance(current, "down");
+            }
+            for (let hits = 0; hits < 4 && current.status === "active"; hits += 1) {
+              current = await advance(current, attack);
+            }
+            assert.ok(current.status === "victory" || current.status === "defeat");
+            assert.deepEqual(await expectJson(exact, 200), { run: current });
+            assert.deepEqual(await expectJson(`${base}/active`, 200), { run: null });
+            assert.deepEqual(await expectJson(turns, 409, postJson({ expectedTurn: current.turn, direction: attack })),
+              { error: { code: "RUN_FINISHED" } });
+            subtest.diagnostic("Create 201, retry 200, active and exact reads 200 at turn 0; " +
+              "move 200 at turn 1, stale repeat 409, exact recovery 200 at turn 1.");
+            subtest.diagnostic(`Terminal exact read 200 at turn ${current.turn} (${current.status}, ` +
+              `Warrior/Zombie HP ${current.player.hp}/${current.enemy.hp}); active 200 with null, late turn 409.`);
+          });
+        } finally {
+          await store.close();
+        }
       }));
 
       const b = await applicationPool.connect();
@@ -506,7 +383,7 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
       assert.equal(new Set([pidA, pidB, observerPid]).size, 3, "Concurrency checks require independent sessions.");
 
       await t.test("P03 server-generated seed and committed turn zero", () => checked("P03", async () => {
-        const owner = randomUUID();
+        const owner = await seedOwner(a);
         const start = randomUUID();
         const available = await applicationPool.connect();
         try {
@@ -577,8 +454,8 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
       }));
 
       await t.test("P05 equal start IDs for independent owners", () => checked("P05", async () => {
-        const firstOwner = randomUUID();
-        const secondOwner = randomUUID();
+        const firstOwner = await seedOwner(a);
+        const secondOwner = await seedOwner(b);
         const start = randomUUID();
         const first = await startRun(a, firstOwner, start);
         const second = await startRun(b, secondOwner, start);
@@ -592,7 +469,7 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
       }));
 
       await t.test("P06 lost start response and repeated start", () => checked("P06", async () => {
-        const owner = randomUUID();
+        const owner = await seedOwner(a);
         const start = randomUUID();
         assert.equal((await startRun(a, owner, start)).kind, "CREATED");
         const saved = await loadActiveRun(b, owner);
@@ -613,13 +490,13 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
       }));
 
       await t.test("P07 a different start preserves the active row", () => checked("P07", async () => {
-        const owner = randomUUID();
+        const owner = await seedOwner(a);
         const created = await startRun(a, owner, randomUUID());
         assert.ok(created.kind === "CREATED");
         const before = await findById(b, owner, created.run.runId);
         assert.ok(before);
         sameValue(await startRun(b, owner, randomUUID()), { kind: "ACTIVE_RUN_EXISTS" }, "Active slot conflict lost.");
-        const collisionOwner = randomUUID();
+        const collisionOwner = await seedOwner(b);
         const collision = await insertRun(b, {
           ownerId: collisionOwner, runId: created.run.runId, startId: randomUUID(),
           seed: FIXTURE_SEED, version: VERSION, snapshot: FIXTURE_SNAPSHOT,
@@ -631,7 +508,7 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
       }));
 
       await t.test("P08 concurrent same-key starts share one durable run", async (subtest) => checked("P08", async () => {
-        const owner = randomUUID();
+        const owner = await seedOwner(a);
         const start = randomUUID();
         const results = await Promise.all([startRun(a, owner, start), startRun(b, owner, start)]);
         const created = results.find((result) => result.kind === "CREATED");
@@ -652,7 +529,7 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
       }));
 
       await t.test("P09 concurrent different-key starts enforce one active slot", async (subtest) => checked("P09", async () => {
-        const owner = randomUUID();
+        const owner = await seedOwner(a);
         const results = await Promise.all([startRun(a, owner, randomUUID()), startRun(b, owner, randomUUID())]);
         assert.deepEqual(results.map((result) => result.kind).sort(), ["ACTIVE_RUN_EXISTS", "CREATED"]);
         assert.equal(await countOwnerRows(observer, owner), 1);
@@ -673,7 +550,7 @@ test("Isolated PostgreSQL persistence", { timeout: 120000 }, async (t) => {
       }));
 
       await t.test("P10 terminal rows remain readable and free the active slot", () => checked("P10", async () => {
-        const owner = randomUUID();
+        const owner = await seedOwner(a);
         const victory = await addFixture(a, {
           owner, status: "victory", turn: 5, finished: true,
           snapshot: { player: { ...FIXTURE_SNAPSHOT.player, hp: 5 }, enemy: { ...FIXTURE_SNAPSHOT.enemy, hp: 0 } },

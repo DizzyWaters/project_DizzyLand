@@ -39,7 +39,7 @@ export interface TurnIntent {
 }
 
 export class DungeonApiError extends Error {
-  constructor(readonly code: string) {
+  constructor(readonly code: string, readonly status?: number) {
     super(code);
   }
 }
@@ -88,16 +88,17 @@ function isEvent(value: unknown): value is TurnEvent {
     (value.type === "attack" && isTurn(value.damage));
 }
 
-async function request(path: string, signal: AbortSignal, body?: object): Promise<Record<string, unknown>> {
+async function request(path: string, signal: AbortSignal, post?: { body: object; csrfToken: string }): Promise<Record<string, unknown>> {
   let response: Response;
   try {
     response = await fetch(`/api/dungeon/runs${path}`, {
       signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
       cache: "no-store",
-      ...(body && {
+      credentials: "same-origin",
+      ...(post && {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": post.csrfToken },
+        body: JSON.stringify(post.body),
       }),
     });
   } catch {
@@ -106,10 +107,10 @@ async function request(path: string, signal: AbortSignal, body?: object): Promis
 
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok && isRecord(data) && isRecord(data.error) && typeof data.error.code === "string") {
-    throw new DungeonApiError(data.error.code);
+    throw new DungeonApiError(data.error.code, response.status);
   }
   if (!response.ok || !isRecord(data)) {
-    throw new DungeonApiError("UNEXPECTED_RESPONSE");
+    throw new DungeonApiError("UNEXPECTED_RESPONSE", response.status);
   }
   return data;
 }
@@ -121,8 +122,8 @@ function requireRun(run: unknown): DungeonRun {
   return run;
 }
 
-export async function startRun(startId: string, signal: AbortSignal): Promise<DungeonRun> {
-  return requireRun((await request("", signal, { startId })).run);
+export async function startRun(startId: string, csrfToken: string, signal: AbortSignal): Promise<DungeonRun> {
+  return requireRun((await request("", signal, { body: { startId }, csrfToken })).run);
 }
 
 export async function loadActiveRun(signal: AbortSignal): Promise<DungeonRun | null> {
@@ -145,8 +146,10 @@ export async function loadRun(runId: string, signal: AbortSignal): Promise<Dunge
   return run;
 }
 
-export async function submitTurn({ runId, expectedTurn, direction }: TurnIntent, signal: AbortSignal) {
-  const response = await request(`/${encodeURIComponent(runId)}/turns`, signal, { expectedTurn, direction });
+export async function submitTurn({ runId, expectedTurn, direction }: TurnIntent, csrfToken: string, signal: AbortSignal) {
+  const response = await request(`/${encodeURIComponent(runId)}/turns`, signal, {
+    body: { expectedTurn, direction }, csrfToken,
+  });
   const run = requireRun(response.run);
   if (run.runId !== runId || run.turn !== expectedTurn + 1 ||
       !Array.isArray(response.events) || !response.events.every(isEvent)) {

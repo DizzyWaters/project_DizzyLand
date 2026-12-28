@@ -9,15 +9,20 @@ export interface RecoveryHints {
   readonly turn?: TurnIntent;
 }
 
-export function readRecoveryHints(): RecoveryHints {
+function readStoredHints(): Record<string, unknown> | undefined {
   const saved = sessionStorage.getItem(storageKey);
   let data: unknown;
   try {
     data = saved && JSON.parse(saved);
   } catch {
-    return {};
+    return;
   }
-  if (!isRecord(data)) {
+  return isRecord(data) ? data : undefined;
+}
+
+export function readRecoveryHints(userId: string): RecoveryHints {
+  const data = readStoredHints();
+  if (data?.userId !== userId) {
     return {};
   }
 
@@ -31,10 +36,29 @@ export function readRecoveryHints(): RecoveryHints {
   return { runId, startId };
 }
 
-export function writeRecoveryHints(hints: RecoveryHints): void {
+export function writeRecoveryHints(userId: string, hints: RecoveryHints): void {
   if (!hints.runId && !hints.startId) {
-    sessionStorage.removeItem(storageKey);
+    clearRecoveryHints();
     return;
   }
-  sessionStorage.setItem(storageKey, JSON.stringify(hints));
+  sessionStorage.setItem(storageKey, JSON.stringify({ userId, ...hints }));
+}
+
+export function clearRecoveryHints(): void {
+  sessionStorage.removeItem(storageKey);
+}
+
+export function discardOtherRecoveryHints(userId: string): void {
+  if (readStoredHints()?.userId !== userId) {
+    clearRecoveryHints();
+  }
+}
+
+export function retainRecoveryRun(userId?: string): void {
+  const data = readStoredHints();
+  if (isRunId(data?.userId) && (!userId || data.userId === userId) && isRunId(data.runId)) {
+    writeRecoveryHints(data.userId, { runId: data.runId });
+  } else {
+    clearRecoveryHints();
+  }
 }

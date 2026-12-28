@@ -2,8 +2,8 @@ import { Router } from "express";
 import type { Response } from "express";
 
 import type { Direction, PlayerAction } from "../dungeon/engine/state.js";
-import { LOCAL_DEVELOPMENT_OWNER_ID } from "../dungeon/runs.js";
 import type { LoadResult, StartResult, SubmitResult } from "../dungeon/runs.js";
+import { hasFields } from "./request.js";
 
 export interface DungeonServices {
   startRun(ownerId: string, startId: string): Promise<StartResult>;
@@ -13,7 +13,6 @@ export interface DungeonServices {
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ownerId = LOCAL_DEVELOPMENT_OWNER_ID;
 
 const errorStatuses = {
   INVALID_INPUT: 400,
@@ -49,17 +48,19 @@ function isUuid(value: unknown): value is string {
   return typeof value === "string" && uuid.test(value);
 }
 
-function hasFields<Key extends string>(value: unknown, ...fields: Key[]): value is Record<Key, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value) &&
-    Object.keys(value).length === fields.length && fields.every((field) => Object.hasOwn(value, field));
-}
-
 function isDirection(value: unknown): value is Direction {
   return value === "up" || value === "down" || value === "left" || value === "right";
 }
 
 export function createDungeonRouter(services: DungeonServices) {
   const router = Router();
+  router.use((request, response, next) => {
+    if (Object.hasOwn(request.query, "ownerId")) {
+      sendError(response, "INVALID_INPUT");
+      return;
+    }
+    next();
+  });
 
   router.post("/", async (request, response) => {
     const body: unknown = request.body;
@@ -68,7 +69,7 @@ export function createDungeonRouter(services: DungeonServices) {
       return;
     }
 
-    const result = await services.startRun(ownerId, body.startId);
+    const result = await services.startRun(request.authUser!.id, body.startId);
     if (result.kind === "CREATED" || result.kind === "EXISTING") {
       response.status(result.kind === "CREATED" ? 201 : 200).json({ run: result.run });
     } else {
@@ -76,8 +77,8 @@ export function createDungeonRouter(services: DungeonServices) {
     }
   });
 
-  router.get("/active", async (_request, response) => {
-    const result = await services.loadActiveRun(ownerId);
+  router.get("/active", async (request, response) => {
+    const result = await services.loadActiveRun(request.authUser!.id);
     if (result.kind === "FOUND") {
       response.json({ run: result.run });
     } else if (result.kind === "NO_ACTIVE_RUN") {
@@ -94,7 +95,7 @@ export function createDungeonRouter(services: DungeonServices) {
       return;
     }
 
-    const result = await services.loadRun(ownerId, runId);
+    const result = await services.loadRun(request.authUser!.id, runId);
     if (result.kind === "FOUND") {
       response.json({ run: result.run });
     } else {
@@ -112,7 +113,7 @@ export function createDungeonRouter(services: DungeonServices) {
       return;
     }
 
-    const result = await services.submitTurn(ownerId, runId, body.expectedTurn, { direction: body.direction });
+    const result = await services.submitTurn(request.authUser!.id, runId, body.expectedTurn, { direction: body.direction });
     if (result.kind === "SAVED") {
       response.json({ run: result.run, events: result.events });
     } else {

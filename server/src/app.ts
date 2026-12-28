@@ -1,10 +1,16 @@
 import express from "express";
 import type { ErrorRequestHandler } from "express";
+import type { Store } from "express-session";
 import type { Pool } from "pg";
 
+import type { Accounts } from "./db/accounts.js";
 import { loadActiveRun, loadRun, startRun, submitTurn } from "./dungeon/runs.js";
+import type { AuthConfig } from "./http/authConfig.js";
+import { createAuthRouter } from "./http/authRoutes.js";
 import { createDungeonRouter, sendError } from "./http/dungeonRoutes.js";
 import type { DungeonServices } from "./http/dungeonRoutes.js";
+import { validatePost } from "./http/request.js";
+import { loadSession, loadSessionAccount, requireCsrf, requireUser } from "./http/sessions.js";
 
 export function createDungeonServices(pool: Pool): DungeonServices {
   return {
@@ -18,6 +24,10 @@ export function createDungeonServices(pool: Pool): DungeonServices {
 const handleJsonError: ErrorRequestHandler = (error: unknown, _request, response, next) => {
   if (error instanceof Error && "status" in error &&
       typeof error.status === "number" && error.status >= 400 && error.status < 500) {
+    if (error.status === 415) {
+      response.status(415).json({ error: { code: "UNSUPPORTED_MEDIA_TYPE" } });
+      return;
+    }
     const malformed = "type" in error && error.type === "entity.parse.failed";
     sendError(response, malformed ? "MALFORMED_JSON" : "INVALID_INPUT");
     return;
@@ -34,8 +44,13 @@ const handleRequestError: ErrorRequestHandler = (error: unknown, _request, respo
   sendError(response, invalidPath ? "INVALID_INPUT" : "INTERNAL_ERROR");
 };
 
-export function createApp(services: DungeonServices) {
+export function createApp(services: DungeonServices, auth: { config: AuthConfig; accounts: Accounts; store: Store }) {
   const app = express();
+  const { config, accounts, store } = auth;
+  const secure = config.origin.startsWith("https:");
+  if (secure) {
+    app.set("trust proxy", "loopback");
+  }
   app.disable("x-powered-by");
   app.disable("etag");
   app.use((_request, response, next) => {
@@ -43,8 +58,12 @@ export function createApp(services: DungeonServices) {
     next();
   });
 
-  app.use("/api/dungeon/runs", express.json({ limit: "1kb", strict: false }), handleJsonError,
-    createDungeonRouter(services));
+  const checkPost = validatePost(config.origin);
+  app.use(["/api/auth", "/api/dungeon/runs"], loadSession(config, store), loadSessionAccount(accounts, secure));
+  app.use("/api/auth", checkPost, express.json({ limit: "4kb", strict: false }), handleJsonError,
+    createAuthRouter(accounts, secure));
+  app.use("/api/dungeon/runs", requireUser, checkPost, requireCsrf,
+    express.json({ limit: "1kb", strict: false }), handleJsonError, createDungeonRouter(services));
   app.use((_request, response) => sendError(response, "NOT_FOUND"));
   app.use(handleRequestError);
   return app;

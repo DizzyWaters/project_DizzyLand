@@ -3,11 +3,16 @@ import type { MouseEventHandler } from "react";
 import emblem from "./assets/platform/dizzyland-emblem.webp";
 
 interface HeaderProps {
-  readonly isPlay: boolean;
+  readonly page: "home" | "play" | "login" | "register";
+  readonly username?: string;
+  readonly signInHref: string;
+  readonly signingOut: boolean;
+  readonly signOutFailed: boolean;
   readonly onNavigate: MouseEventHandler<HTMLAnchorElement>;
+  readonly onSignOut: () => void;
 }
 
-export function Header({ isPlay, onNavigate }: HeaderProps) {
+export function Header({ page, username, signInHref, signingOut, signOutFailed, onNavigate, onSignOut }: HeaderProps) {
   return (
     <header className="site-header">
       <div className="site-header__inner">
@@ -15,10 +20,23 @@ export function Header({ isPlay, onNavigate }: HeaderProps) {
           <img src={emblem} width={160} height={160} alt="" />
           <span>DizzyLand</span>
         </a>
-        <nav className="site-nav" aria-label="Main navigation">
-          <a href="/" aria-current={isPlay ? undefined : "page"} onClick={onNavigate}>Home</a>
-          <a href="/play" aria-current={isPlay ? "page" : undefined} onClick={onNavigate}>Play</a>
-        </nav>
+        <div className="site-header__actions">
+          <nav className="site-nav" aria-label="Main navigation">
+            <a href="/" aria-current={page === "home" ? "page" : undefined} onClick={onNavigate}>Home</a>
+            <a href="/play" aria-current={page === "play" ? "page" : undefined} onClick={onNavigate}>Play</a>
+            {!username && (
+              <a href={signInHref} aria-current={page === "login" ? "page" : undefined} onClick={onNavigate}>Sign in</a>
+            )}
+          </nav>
+          {username && (
+            <div className="site-account">
+              <span className="site-account__name">{username}</span>
+              <button type="button" className="site-account__button" aria-disabled={signingOut} onClick={onSignOut}>
+                {signingOut ? "Signing out…" : signOutFailed ? "Retry sign out" : "Sign out"}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

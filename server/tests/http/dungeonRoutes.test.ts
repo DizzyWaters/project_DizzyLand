@@ -1,11 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import argon2 from "argon2";
+import session from "express-session";
+
 import { createApp } from "../../src/app.js";
 import { TRAINING_MAP } from "../../src/dungeon/engine/map.js";
-import { LOCAL_DEVELOPMENT_OWNER_ID } from "../../src/dungeon/runs.js";
 import type { DungeonServices } from "../../src/http/dungeonRoutes.js";
-import { expectJson, postJson, withHttpListener } from "./listener.js";
+import { authRequest, fixturePassword, login, testAuthConfig } from "./authClient.js";
+import { expectJson as fetchJson, postJson, withHttpListener } from "./listener.js";
+
+const ownerId = "92a4dbfc-cb1c-4c72-a92e-dcf044f1cc19";
+const account = { id: ownerId, username: "test_warrior" };
+const passwordHash = await argon2.hash(fixturePassword);
+
+async function withSignedIn(app: ReturnType<typeof createApp>, run: (
+  base: string, expectJson: typeof fetchJson,
+) => Promise<void>): Promise<void> {
+  await withHttpListener(app, async (base) => {
+    const signedIn = await login(base, account.username);
+    await run(base, (url, status, init) => fetchJson(url, status, authRequest(init, signedIn)));
+  });
+}
 
 const startId = "97b1db41-6832-48de-9fbe-15da431ac603";
 const runId = "4e530595-bea5-4bdd-851a-7fdfff412767";
@@ -39,6 +55,14 @@ function appWith(overrides: Partial<DungeonServices> = {}) {
     loadRun: unexpected,
     submitTurn: unexpected,
     ...overrides,
+  }, {
+    config: testAuthConfig("unused"),
+    store: new session.MemoryStore(),
+    accounts: {
+      register: unexpected,
+      async findCredentials() { return { ...account, passwordHash }; },
+      async findAccount(id) { return id === ownerId ? account : undefined; },
+    },
   });
 }
 
@@ -51,23 +75,23 @@ test("start, retry, read and turn responses expose only visible state and confir
   let current: typeof run | typeof moved = run;
   const app = appWith({
     async startRun(owner, id) {
-      assert.equal(owner, LOCAL_DEVELOPMENT_OWNER_ID);
+      assert.equal(owner, ownerId);
       assert.equal(id, startId);
       const kind = started ? "EXISTING" : "CREATED";
       started = true;
       return { kind, run: current };
     },
     async loadActiveRun(owner) {
-      assert.equal(owner, LOCAL_DEVELOPMENT_OWNER_ID);
+      assert.equal(owner, ownerId);
       return { kind: "FOUND", run: current };
     },
     async loadRun(owner, id) {
-      assert.equal(owner, LOCAL_DEVELOPMENT_OWNER_ID);
+      assert.equal(owner, ownerId);
       assert.equal(id, runId);
       return { kind: "FOUND", run: current };
     },
     async submitTurn(owner, id, expectedTurn, action) {
-      assert.equal(owner, LOCAL_DEVELOPMENT_OWNER_ID);
+      assert.equal(owner, ownerId);
       assert.equal(id, runId);
       assert.deepEqual(action, { direction: "right" });
       if (expectedTurn !== current.turn) {
@@ -78,7 +102,7 @@ test("start, retry, read and turn responses expose only visible state and confir
     },
   });
 
-  await withHttpListener(app, async (base) => {
+  await withSignedIn(app, async (base, expectJson) => {
     const start = postJson({ startId });
     assert.deepEqual(await expectJson(base, 201, start), { run });
     assert.deepEqual(await expectJson(base, 200, start), { run });
@@ -92,13 +116,13 @@ test("start, retry, read and turn responses expose only visible state and confir
 });
 
 test("literal active route returns null without looking up a run ID", async () => {
-  await withHttpListener(appWith({ loadActiveRun: async () => ({ kind: "NO_ACTIVE_RUN" }) }), async (base) => {
+  await withSignedIn(appWith({ loadActiveRun: async () => ({ kind: "NO_ACTIVE_RUN" }) }), async (base, expectJson) => {
     assert.deepEqual(await expectJson(`${base}/active`, 200), { run: null });
   });
 });
 
 test("invalid IDs, JSON shapes, directions, turns and extra fields stop before the service", async () => {
-  await withHttpListener(appWith(), async (base) => {
+  await withSignedIn(appWith(), async (base, expectJson) => {
     for (const body of [null, [], {}, "text", { startId: 1 }, { startId: "invalid" },
       { startId, ownerId: runId }, { startId, seed: "client-seed" }]) {
       assert.deepEqual(await expectJson(base, 400, postJson(body)), error("INVALID_INPUT"));
@@ -111,10 +135,12 @@ test("invalid IDs, JSON shapes, directions, turns and extra fields stop before t
       { expectedTurn: 0, direction: "up", ownerId: runId }, { expectedTurn: 0, direction: "up", seed: "client-seed" }]) {
       assert.deepEqual(await expectJson(`${base}/${runId}/turns`, 400, postJson(body)), error("INVALID_INPUT"));
     }
-    assert.deepEqual(await expectJson(base, 400, { method: "POST" }), error("INVALID_INPUT"));
-    assert.deepEqual(await expectJson(base, 400, { method: "POST", body: JSON.stringify({ startId }) }),
-      error("INVALID_INPUT"));
+    assert.deepEqual(await expectJson(base, 415, { method: "POST" }), error("UNSUPPORTED_MEDIA_TYPE"));
+    assert.deepEqual(await expectJson(base, 415, { method: "POST", body: JSON.stringify({ startId }) }),
+      error("UNSUPPORTED_MEDIA_TYPE"));
     assert.deepEqual(await expectJson(`${base}/invalid`, 400), error("INVALID_INPUT"));
+    assert.deepEqual(await expectJson(`${base}/active?ownerId=${ownerId}`, 400), error("INVALID_INPUT"));
+    assert.deepEqual(await expectJson(`${base}/${runId}?ownerId=${ownerId}`, 400), error("INVALID_INPUT"));
     assert.deepEqual(await expectJson(`${base}/%zz`, 400), error("INVALID_INPUT"));
     assert.deepEqual(await expectJson(`${base}/invalid/turns`, 400,
       postJson({ expectedTurn: 0, direction: "right" })), error("INVALID_INPUT"));
@@ -122,7 +148,7 @@ test("invalid IDs, JSON shapes, directions, turns and extra fields stop before t
 });
 
 test("malformed JSON errors do not echo the parser or request body", async () => {
-  await withHttpListener(appWith(), async (base) => {
+  await withSignedIn(appWith(), async (base, expectJson) => {
     const malformed = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -150,7 +176,7 @@ test("service errors map to stable JSON codes without returning state or events"
     submitTurn: async () => ({ kind: turnCode }),
   });
 
-  await withHttpListener(app, async (base) => {
+  await withSignedIn(app, async (base, expectJson) => {
     for (const [code, status] of starts) {
       startCode = code;
       assert.deepEqual(await expectJson(base, status, postJson({ startId })), error(code));
@@ -175,7 +201,7 @@ test("unexpected errors and unknown routes return sanitized JSON", async () => {
       throw new Error("database credentials and internal details");
     },
   });
-  await withHttpListener(app, async (base) => {
+  await withSignedIn(app, async (base, expectJson) => {
     assert.deepEqual(await expectJson(`${base}/${runId}`, 500), error("INTERNAL_ERROR"));
     assert.deepEqual(await expectJson(`${base}/unknown/path`, 404), error("NOT_FOUND"));
   });

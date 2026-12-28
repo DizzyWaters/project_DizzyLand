@@ -1,3 +1,4 @@
+-- Fresh databases apply this file first, then 001_authentication.sql in the same schema.
 CREATE TABLE dungeon_runs (
     run_id uuid NOT NULL,
     owner_id uuid NOT NULL,

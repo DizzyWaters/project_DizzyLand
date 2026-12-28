@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { DungeonApiError, loadActiveRun, loadRun, startRun, submitTurn } from "./dungeonApi";
@@ -60,7 +60,14 @@ function movementAvailable({ run, busy, retry }: ScreenState): boolean {
   return run?.status === "active" && !busy && (!retry || (retry.kind === "move" && !retry.uncertain));
 }
 
-export function DungeonScreen() {
+interface DungeonScreenProps {
+  readonly userId: string;
+  readonly csrfToken: string;
+  readonly sessionScope: AbortSignal;
+  readonly onSessionError: (problem: "expired" | "recheck", scope: AbortSignal) => void;
+}
+
+export function DungeonScreen({ userId, csrfToken, sessionScope, onSessionError }: DungeonScreenProps) {
   const [view, setView] = useState(initialScreen);
   const currentView = useRef(view);
   const hints = useRef<RecoveryHints>({});
@@ -79,7 +86,7 @@ export function DungeonScreen() {
   function remember(next: RecoveryHints): void {
     hints.current = next;
     try {
-      writeRecoveryHints(next);
+      writeRecoveryHints(userId, next);
     } catch {
       update({ storageUnavailable: true });
     }
@@ -87,20 +94,38 @@ export function DungeonScreen() {
 
   // Claim the request before React renders the disabled controls.
   async function perform(busy: string, action: (signal: AbortSignal) => Promise<void>): Promise<void> {
-    if (inFlight.current) {
+    if (inFlight.current || sessionScope.aborted) {
       return;
     }
     const request = new AbortController();
+    const signal = AbortSignal.any([request.signal, sessionScope]);
     inFlight.current = request;
     update({ busy, notice: null });
     try {
-      await action(request.signal);
+      await action(signal);
     } finally {
       if (inFlight.current === request) {
         inFlight.current = null;
-        update({ busy: null });
+        if (!signal.aborted) {
+          update({ busy: null });
+        }
       }
     }
+  }
+
+  function handleSessionError(error: unknown): boolean {
+    if (!(error instanceof DungeonApiError)) {
+      return false;
+    }
+    if (error.status === 401) {
+      onSessionError("expired", sessionScope);
+      return true;
+    }
+    if (error.code === "CSRF_REJECTED" || error.code === "AUTH_UNAVAILABLE") {
+      onSessionError("recheck", sessionScope);
+      return true;
+    }
+    return false;
   }
 
   function enterRun(run: DungeonRun): void {
@@ -128,8 +153,8 @@ export function DungeonScreen() {
           ...(enter ? { notice: { text: "There is no active run." } } : {}),
         });
       }
-    } catch {
-      if (!signal.aborted) {
+    } catch (error) {
+      if (!signal.aborted && !handleSessionError(error)) {
         update({
           retry: { kind: "active", enter },
           notice: { text: "Could not check for an active run. Check the local server and try again.", error: true },
@@ -146,12 +171,12 @@ export function DungeonScreen() {
     void perform("Starting the encounter…", async (signal) => {
       remember({ runId: hints.current.runId, startId });
       try {
-        const run = await startRun(startId, signal);
+        const run = await startRun(startId, csrfToken, signal);
         if (!signal.aborted) {
           enterRun(run);
         }
       } catch (error) {
-        if (signal.aborted) {
+        if (signal.aborted || handleSessionError(error)) {
           return;
         }
         const code = errorCode(error);
@@ -201,7 +226,7 @@ export function DungeonScreen() {
         await checkActive(false, signal);
       }
     } catch (error) {
-      if (signal.aborted) {
+      if (signal.aborted || handleSessionError(error)) {
         return;
       }
       const missing = errorCode(error) === "NOT_FOUND";
@@ -223,7 +248,7 @@ export function DungeonScreen() {
     void perform("Resolving turn…", async (signal) => {
       remember({ runId: turn.runId, turn });
       try {
-        const result = await submitTurn(turn, signal);
+        const result = await submitTurn(turn, csrfToken, signal);
         if (signal.aborted) {
           return;
         }
@@ -244,7 +269,7 @@ export function DungeonScreen() {
           },
         });
       } catch (error) {
-        if (signal.aborted) {
+        if (signal.aborted || handleSessionError(error)) {
           return;
         }
         const code = errorCode(error);
@@ -273,7 +298,7 @@ export function DungeonScreen() {
     });
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let active = true;
     // Let React finish any development setup and cleanup before issuing the entry read.
     queueMicrotask(() => {
@@ -281,7 +306,7 @@ export function DungeonScreen() {
         return;
       }
       try {
-        hints.current = readRecoveryHints();
+        hints.current = readRecoveryHints(userId);
       } catch {
         update({ storageUnavailable: true });
       }
@@ -297,7 +322,7 @@ export function DungeonScreen() {
       inFlight.current?.abort();
       inFlight.current = null;
     };
-  }, []);
+  }, [userId, sessionScope]);
 
   const { run, busy } = view;
   const outcome = run?.status === "victory" ? "Victory" : run?.status === "defeat" ? "Defeat" : null;
