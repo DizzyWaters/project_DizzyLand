@@ -4,7 +4,8 @@ import type { Store } from "express-session";
 import type { Pool } from "pg";
 
 import type { Accounts } from "./db/accounts.js";
-import { loadProfile } from "./db/profileStore.js";
+import { isHistorySort, loadProfile } from "./db/profileStore.js";
+import type { ProfileHistoryQuery } from "./db/profileStore.js";
 import { loadActiveRun, loadRun, startRun, submitTurn } from "./dungeon/runs.js";
 import type { AuthConfig } from "./http/authConfig.js";
 import { createAuthRouter } from "./http/authRoutes.js";
@@ -15,7 +16,22 @@ import type { GuideOptions } from "./http/guideRoutes.js";
 import { validatePost } from "./http/request.js";
 import { loadSession, loadSessionAccount, requireCsrf, requireUser } from "./http/sessions.js";
 
-type Services = DungeonServices & { loadProfile: (ownerId: string) => ReturnType<typeof loadProfile> };
+type Services = DungeonServices & { loadProfile: (ownerId: string, query: ProfileHistoryQuery) => ReturnType<typeof loadProfile> };
+
+function readProfileQuery(query: Record<string, unknown>): ProfileHistoryQuery | undefined {
+  if (Object.keys(query).some((key) => key !== "page" && key !== "outcome" && key !== "sort")) {
+    return;
+  }
+  const { page: value = "1", outcome = "all", sort = "newest" } = query;
+  if (typeof value !== "string" || !/^[1-9]\d{0,15}$/.test(value) ||
+      (outcome !== "all" && outcome !== "victory" && outcome !== "defeat") || !isHistorySort(sort)) {
+    return;
+  }
+  const page = Number(value);
+  if (Number.isSafeInteger(page)) {
+    return { page, outcome, sort };
+  }
+}
 
 export function createServices(pool: Pool): Services {
   return {
@@ -76,12 +92,13 @@ export function createApp(
   app.use("/api/dungeon/runs", requireUser, checkPost, requireCsrf,
     express.json({ limit: "1kb", strict: false }), handleJsonError, createDungeonRouter(services));
   app.get("/api/profile", requireUser, async (request, response) => {
-    if (Object.hasOwn(request.query, "ownerId")) {
+    const query = readProfileQuery(request.query);
+    if (!query) {
       sendError(response, "INVALID_INPUT");
       return;
     }
     try {
-      response.json(await services.loadProfile(request.authUser!.id));
+      response.json(await services.loadProfile(request.authUser!.id, query));
     } catch {
       sendError(response, "READ_FAILED");
     }

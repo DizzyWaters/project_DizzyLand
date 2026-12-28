@@ -40,7 +40,9 @@ The letter and digit requirements apply when creating an account. Existing passw
 
 ## Player profile
 
-Select **Profile** in the signed-in navigation to open **Adventurer’s Record** (`/profile`). The page shows your username, personal statistics, and the five most recent completed encounters. Each entry shows the result, completed turns, and finish date. The newest finishes appear first, with run ID breaking ties between identical finish times.
+Select **Profile** in the signed-in navigation to open **Adventurer’s Record** (`/profile`). The page shows your username, personal statistics and **Battle history**. Each entry shows the result, completed turns, and the finish date and time in your browser’s locale and time zone.
+
+Battle history shows five encounters per page. Use **Previous** and **Next** to browse the record range shown on the page. Filter by all outcomes, victories or defeats, and sort by newest, oldest, fewest turns or most turns. The default is newest first. Changing the outcome or sort returns the list to page 1. The overall statistics and active run flag still use the full account record.
 
 **Games played** equals victories plus defeats. Active runs are excluded from the total and the history. **Win rate** is victories divided by games played, multiplied by 100 and rounded to the nearest whole percent. Two victories and one defeat give 67%. With no completed games, the page displays a dash for the win rate.
 
@@ -205,13 +207,15 @@ Every POST uses JSON and the configured `Origin`. Login returns a session cookie
 | `GET /api/auth/me` | Returns `200` with the signed-in user and token, or `{"user":null}`. |
 | `POST /api/auth/logout` | Send an empty JSON object. Returns `204`. |
 | `GET /api/guide/armour?item=helmet` | Public. Accepts `helmet` or `shield`. Returns `200` with `record` containing `id`, `title`, `institution`, `year`, `url` and `rights`, or `{"record":null}` for a valid empty result. |
-| `GET /api/profile` | Returns `200` with `gamesPlayed`, `victories`, `defeats`, `winPercentage`, `hasActiveRun`, and `recentEncounters`. |
+| `GET /api/profile` | Returns `200` with `gamesPlayed`, `victories`, `defeats`, `winPercentage`, `hasActiveRun`, `recentEncounters` for the current page, and `history` pagination metadata. |
 | `POST /api/dungeon/runs` | Send a UUID as `startId`. Returns `201` for a new run or `200` on retry. |
 | `GET /api/dungeon/runs/active` | Returns `200` with the account's active run or `{"run":null}`. |
 | `GET /api/dungeon/runs/{runId}` | Returns `200` with the account's exact active or finished run. |
 | `POST /api/dungeon/runs/{runId}/turns` | Send `expectedTurn` and a direction. Returns `200` with the saved run and ordered events. |
 
 The profile API uses the signed-in account UUID to read its saved runs. Its responses use `Cache-Control: no-store`. `winPercentage` is `null` when the account has zero completed runs. Each `recentEncounters` entry contains `outcome`, `completedTurns`, and `finishedAt` as an ISO timestamp.
+
+The optional profile query parameters default to `page=1&outcome=all&sort=newest`. `page` is a positive integer. `outcome` accepts `all`, `victory` or `defeat`. `sort` accepts `newest`, `oldest`, `shortest` or `longest`. Invalid parameters return `400`. Ties use finish time and run ID as needed. `history` contains the filtered `total`, current `page`, `totalPages` and `pageSize`. Requests beyond the last page return the last available page. For an empty result, `page` is 1 and `totalPages` is 0.
 
 The guide endpoint sends a fixed record ID to the Europeana Search API and validates the returned record. Invalid item choices return `400`. A missing key returns `503`, an upstream failure returns `502`, and a timeout returns `504`. The browser receives the public record fields and sanitized errors.
 
@@ -229,7 +233,7 @@ Run these commands from `server/`.
 | `npm run test:engine` | Compiles to a fresh directory under `server/build/`, runs the compiled tests with Node.js, and removes that run's output on exit. |
 | `npm run test:http` | Tests the Express API with native fetch, a temporary loopback listener and controlled service responses. |
 | `npm test` | Runs the engine regression and HTTP suites without PostgreSQL. |
-| `npm run test:integration` | Runs authentication and persistence checks in disposable PostgreSQL schemas with the explicit opt-in below. |
+| `npm run test:integration` | Runs authentication, profile and persistence checks in disposable PostgreSQL schemas with the explicit opt-in below. |
 
 Git ignores installed dependencies in `node_modules/` and generated output in `build/`. The manifest, lockfile, and source files provide the inputs needed to recreate them.
 
@@ -286,7 +290,7 @@ The browser keeps account-scoped recovery hints in the current tab. **Continue**
 ### Current limitations
 
 - The playable dungeon has one map, one Warrior and one Zombie. Each account can have one active save. Reload restores the board, health and turn. The latest exchange is available in the live turn response.
-- The profile is read-only and lists up to five finished encounters. The Play recovery flow needs a retained run ID to restore a finished board.
+- Battle history is read-only. The Play recovery flow needs a retained run ID to restore a finished board.
 - The Handbook links to two text-only museum records. Museum photographs are deferred. Live reference details require a configured key and a reachable Europeana service.
 - Accounts use username and password. Profile editing, email registration, password changes and recovery, avatars, achievements and leaderboards are deferred.
 - Rate-limit counters are in memory on a single server and reset when it restarts. The documented setup is for local development.

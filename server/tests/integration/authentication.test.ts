@@ -76,8 +76,9 @@ test("Profile statistics and recent encounters are private and read-only", { tim
   await freshDatabase("Player profile", async (pool, db, config) => {
     await withApp(pool, config, async (base) => {
       const url = new URL("/api/profile", base).href;
+      const history = (total: number) => ({ total, page: 1, totalPages: Math.ceil(total / 5), pageSize: 5 });
       const empty = { gamesPlayed: 0, victories: 0, defeats: 0, winPercentage: null,
-        hasActiveRun: false, recentEncounters: [] };
+        hasActiveRun: false, recentEncounters: [], history: history(0) };
 
       await t.test("anonymous requests are rejected", async () => {
         assert.deepEqual(await expectJson(url, 401), unauthenticated);
@@ -114,7 +115,7 @@ test("Profile statistics and recent encounters are private and read-only", { tim
       await t.test("two victories and one defeat round to 67% and exclude the active run", async () => {
         assert.deepEqual(await profile(first), {
           gamesPlayed: 3, victories: 2, defeats: 1, winPercentage: 67, hasActiveRun: true,
-          recentEncounters: [latestVictory, defeat, oldVictory],
+          recentEncounters: [latestVictory, defeat, oldVictory], history: history(3),
         });
       });
 
@@ -125,7 +126,7 @@ test("Profile statistics and recent encounters are private and read-only", { tim
       await finishFixture(first, "defeat", 8, 2);
       const firstExpected = {
         gamesPlayed: 7, victories: 4, defeats: 3, winPercentage: 57, hasActiveRun: true,
-        recentEncounters: [newer, sameDateHigh, sameDateLow, latestVictory, defeat],
+        recentEncounters: [newer, sameDateHigh, sameDateLow, latestVictory, defeat], history: history(7),
       };
       await t.test("recent history returns five entries ordered by finish time and run ID", async () => {
         assert.deepEqual(await profile(first), firstExpected);
@@ -134,7 +135,7 @@ test("Profile statistics and recent encounters are private and read-only", { tim
       await t.test("two authenticated accounts see only their own totals, active run flag and history", async () => {
         assert.deepEqual(await profile(second), {
           gamesPlayed: 1, victories: 0, defeats: 1, winPercentage: 0, hasActiveRun: false,
-          recentEncounters: [otherDefeat],
+          recentEncounters: [otherDefeat], history: history(1),
         });
         assert.deepEqual(await expectJson(`${url}?ownerId=${first.user.id}`, 400, authRequest({}, second)),
           { error: { code: "INVALID_INPUT" } });
@@ -145,6 +146,86 @@ test("Profile statistics and recent encounters are private and read-only", { tim
       await t.test("an expired session can no longer read the profile", async () => {
         await db.query("UPDATE sessions SET expire = now() - interval '1 minute' WHERE sess->>'userId' = $1", [first.user.id]);
         assert.deepEqual(await expectJson(url, 401, authRequest({}, first)), unauthenticated);
+      });
+    });
+  });
+});
+
+test("Profile battle history supports paging, sorting and filtering", { timeout: 20000 }, async (t) => {
+  await freshDatabase("Battle history", async (pool, db, config) => {
+    await withApp(pool, config, async (base) => {
+      const url = new URL("/api/profile", base).href;
+      await register(base, "history_first");
+      await register(base, "history_second");
+      const first = await login(base, "history_first");
+      const second = await login(base, "history_second");
+
+      type Fixture = readonly [outcome: "victory" | "defeat", turns: number, day: number];
+      const fixtures: Record<string, Fixture> = {
+        a: ["victory", 4, 1], b: ["defeat", 9, 2], c: ["victory", 7, 3], d: ["victory", 2, 4],
+        e: ["defeat", 7, 6], f: ["victory", 7, 6], g: ["victory", 5, 6], h: ["defeat", 11, 7],
+        i: ["victory", 11, 8], j: ["defeat", 4, 9], k: ["victory", 2, 10], l: ["victory", 8, 11],
+        m: ["defeat", 1, 25],
+      };
+      function encounter([outcome, completedTurns, day]: Fixture) {
+        return { outcome, completedTurns, finishedAt: `2026-12-${String(day).padStart(2, "0")}T14:30:00.000Z` };
+      }
+      for (const [label, fixture] of Object.entries(fixtures)) {
+        const { outcome, completedTurns, finishedAt } = encounter(fixture);
+        const owner = label === "m" ? second : first;
+        const runId = `c2000000-0000-4000-8000-${label.charCodeAt(0).toString(16).padStart(12, "0")}`;
+        await db.query(`INSERT INTO dungeon_runs
+          (run_id, owner_id, start_id, status, completed_turn, seed, game_version, snapshot, finished_at)
+          VALUES ($1, $2, $3, $4, $5, 'history fixture', 'dizzyland-v1', '{}', $6)`,
+          [runId, owner.user.id, randomUUID(), outcome, completedTurns, finishedAt]);
+      }
+
+      const totals = { gamesPlayed: 12, victories: 8, defeats: 4, winPercentage: 67, hasActiveRun: false };
+      const secondTotals = { gamesPlayed: 1, victories: 0, defeats: 1, winPercentage: 0, hasActiveRun: false };
+      const expected = (labels: string, total: number, page: number, stats = totals) => ({
+        ...stats, recentEncounters: [...labels].map((label) => encounter(fixtures[label])),
+        history: { total, page, totalPages: Math.ceil(total / 5), pageSize: 5 },
+      });
+      const profile = (query: string, identity = first) => expectJson(`${url}?${query}`, 200, authRequest({}, identity));
+
+      await t.test("pages contain five encounters and clamp to a partial final page", async () => {
+        assert.deepEqual(await expectJson(url, 200, authRequest({}, first)), expected("lkjih", 12, 1));
+        assert.deepEqual(await profile("page=2"), expected("gfedc", 12, 2));
+        assert.deepEqual(await profile("page=3"), expected("ba", 12, 3));
+        assert.deepEqual(await profile("page=9007199254740991"), expected("ba", 12, 3));
+      });
+
+      await t.test("all four sort modes use stable time and run ID tiebreakers across pages", async () => {
+        for (const [sort, pages] of [
+          ["newest", ["lkjih", "gfedc", "ba"]],
+          ["oldest", ["abcde", "fghij", "kl"]],
+          ["shortest", ["kdjag", "feclb", "ih"]],
+          ["longest", ["ihblf", "ecgja", "kd"]],
+        ] as const) {
+          for (const [index, labels] of pages.entries()) {
+            const page = index + 1;
+            assert.deepEqual(await profile(`sort=${sort}&page=${page}`), expected(labels, 12, page), `${sort}, page ${page}`);
+          }
+        }
+      });
+
+      await t.test("filters combine with sort and page while overall statistics stay the same", async () => {
+        assert.deepEqual(await profile("outcome=victory"), expected("lkigf", 8, 1));
+        assert.deepEqual(await profile("outcome=defeat"), expected("jheb", 4, 1));
+        assert.deepEqual(await profile("outcome=victory&sort=shortest&page=2"), expected("cli", 8, 2));
+      });
+
+      await t.test("missing outcomes and counts remain scoped to the signed-in account", async () => {
+        assert.deepEqual(await profile("outcome=all&sort=shortest&page=2", second), expected("m", 1, 1, secondTotals));
+        assert.deepEqual(await profile("outcome=victory&page=4", second), expected("", 0, 1, secondTotals));
+        assert.deepEqual(await profile("outcome=defeat&sort=oldest", first), expected("behj", 4, 1));
+      });
+
+      await t.test("invalid and repeated options are rejected", async () => {
+        for (const query of ["page=0", "page=-1", "page=1.5", "page=01", "page=", "page=9007199254740992", "page=1&page=2",
+          "outcome=draw", "outcome=victory&outcome=defeat", "sort=unknown", "sort=__proto__", "sort=newest&sort=oldest", "unexpected=1"]) {
+          assert.deepEqual(await expectJson(`${url}?${query}`, 400, authRequest({}, first)), { error: { code: "INVALID_INPUT" } }, query);
+        }
       });
     });
   });

@@ -4,6 +4,19 @@ export interface RecentEncounter {
   readonly finishedAt: string;
 }
 
+export interface ProfileHistoryQuery {
+  readonly page: number;
+  readonly outcome: "all" | "victory" | "defeat";
+  readonly sort: "newest" | "oldest" | "shortest" | "longest";
+}
+
+interface HistoryPage {
+  readonly total: number;
+  readonly page: number;
+  readonly totalPages: number;
+  readonly pageSize: number;
+}
+
 export interface PlayerProfile {
   readonly gamesPlayed: number;
   readonly victories: number;
@@ -11,6 +24,7 @@ export interface PlayerProfile {
   readonly winPercentage: number | null;
   readonly hasActiveRun: boolean;
   readonly recentEncounters: readonly RecentEncounter[];
+  readonly history: HistoryPage;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -26,15 +40,25 @@ function isEncounter(value: unknown): value is RecentEncounter {
     isCount(value.completedTurns) && typeof value.finishedAt === "string" && Number.isFinite(Date.parse(value.finishedAt));
 }
 
+function isHistoryPage(value: unknown, length: number): value is HistoryPage {
+  if (!isRecord(value) || !isCount(value.total) || !isCount(value.pageSize) || value.pageSize === 0 ||
+      !isCount(value.page) || !isCount(value.totalPages) || value.totalPages !== Math.ceil(value.total / value.pageSize) ||
+      value.page < 1 || value.page > Math.max(1, value.totalPages)) {
+    return false;
+  }
+  return length === Math.min(value.pageSize, value.total - (value.page - 1) * value.pageSize);
+}
+
 function isProfile(value: unknown): value is PlayerProfile {
   return isRecord(value) && isCount(value.gamesPlayed) && isCount(value.victories) && isCount(value.defeats) &&
     (value.winPercentage === null || (isCount(value.winPercentage) && value.winPercentage <= 100)) &&
     typeof value.hasActiveRun === "boolean" && Array.isArray(value.recentEncounters) &&
-    value.recentEncounters.length <= 5 && value.recentEncounters.every(isEncounter);
+    isHistoryPage(value.history, value.recentEncounters.length) && value.recentEncounters.every(isEncounter);
 }
 
-export async function getProfile(signal: AbortSignal): Promise<PlayerProfile | null> {
-  const response = await fetch("/api/profile", {
+export async function getProfile({ page, outcome, sort }: ProfileHistoryQuery, signal: AbortSignal): Promise<PlayerProfile | null> {
+  const query = new URLSearchParams({ page: String(page), outcome, sort });
+  const response = await fetch(`/api/profile?${query}`, {
     cache: "no-store",
     credentials: "same-origin",
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
