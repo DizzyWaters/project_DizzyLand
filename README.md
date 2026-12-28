@@ -1,6 +1,6 @@
 # Fantasy Gaming Platform
 
-DizzyLand is a fantasy-themed gaming platform. Its first game is a turn-based dungeon crawler. The playable React interface lets you start a Warrior and Zombie encounter, resume an active save and finish the fight. The local Express API creates, advances and restores runs in PostgreSQL.
+DizzyLand is a fantasy-themed gaming platform with a responsive homepage and one playable turn-based dungeon encounter. The local Express API creates, advances and restores runs in PostgreSQL.
 
 ## Start here
 
@@ -8,6 +8,12 @@ DizzyLand is a fantasy-themed gaming platform. Its first game is a turn-based du
 | --- | --- |
 | [Project scope](docs/SCOPE.md) | First playable milestone, university release and course requirements |
 | [Architecture](docs/ARCHITECTURE.md) | How a move travels through the browser, API, game engine and database |
+
+## Homepage and navigation
+
+**Home** (`/`) introduces the Training Dungeon with original artwork from *The Warrior* identity. On desktop, the title and play link sit over the wide illustration. On phones, a dedicated crop appears above the copy. The shared header includes the shield emblem, the DizzyLand wordmark, and an indicator for the current page.
+
+**Play** and **Play Dungeon** open `/play`, where you can choose **Start** or **Continue**. The wordmark and **Home** return to the homepage. Direct visits, refresh, Back and Forward are supported. Returning to Play preserves the saved run and any pending recovery information.
 
 ## First playable milestone
 
@@ -25,9 +31,11 @@ The API uses one server-selected test player on loopback. Account authentication
 
 | Directory | Responsibility |
 | --- | --- |
+| [client/src](client/src/) | React application, shared navigation and responsive homepage |
 | [client/src/dungeon](client/src/dungeon/) | React, TypeScript, input, API calls and the replaceable CSS Grid board |
 | [client/src/assets/dungeon](client/src/assets/dungeon/) | Four static WebP images for the Warrior, Zombie, dungeon floor and wall |
-| [client/src/styles](client/src/styles/) | Shared SCSS styles |
+| [client/src/assets/platform](client/src/assets/platform/) | Original wide and mobile homepage WebPs and the shield emblem |
+| [client/src/styles](client/src/styles/) | Shared and homepage SCSS |
 | [server/src/http](server/src/http/) | Express routes for creating, reading and advancing runs |
 | [server/src/dungeon](server/src/dungeon/) | Run coordination and a pure TypeScript engine |
 | [server/src/db](server/src/db/) and [server/sql](server/sql/) | PostgreSQL access and schema |
@@ -231,7 +239,7 @@ nvm use
 npm --prefix client run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-Open [http://127.0.0.1:5173/](http://127.0.0.1:5173/). Vite forwards `/api` requests to Express in both development and preview. Keep the API and PostgreSQL running while you play.
+Open the [DizzyLand homepage](http://127.0.0.1:5173/) and choose **Play Dungeon**. Vite serves both routes and forwards `/api` requests to Express in development and preview. Keep the API and PostgreSQL running while you play. A separate static host needs to serve the client entry point for direct visits to `/play`.
 
 ### Controls and saved progress
 

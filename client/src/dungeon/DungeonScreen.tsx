@@ -373,10 +373,10 @@ export function DungeonScreen() {
     : view.availability === "empty" ? "No active run. Start a new encounter." : null;
 
   return (
-    <main className={`dungeon-screen${run ? "" : " dungeon-screen--entry"}`}>
+    <main id="main-content" tabIndex={-1} className={`dungeon-screen${run ? "" : " dungeon-screen--entry"}`}>
       <header className="dungeon-heading">
         <h1 className={outcome ? `dungeon-outcome--${run?.status}` : undefined}
-          ref={resultHeading} tabIndex={outcome ? -1 : undefined}>{outcome ?? "Training dungeon"}</h1>
+          ref={resultHeading} tabIndex={-1}>{outcome ?? "Training dungeon"}</h1>
         {run && <p className="dungeon-turn">Turn {run.turn}</p>}
       </header>
 
