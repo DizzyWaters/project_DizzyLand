@@ -3,28 +3,24 @@ import type { MouseEvent, MouseEventHandler } from "react";
 
 import { AuthPage } from "./auth/AuthPage";
 import { useSession } from "./auth/useSession";
+import socialArtwork from "./assets/platform/dizzyland-home-wide.webp";
 import { Header } from "./Header";
 import { HomePage } from "./HomePage";
 import { DungeonScreen } from "./dungeon/DungeonScreen";
-import { GuidePage, handbookTitle } from "./guide/GuidePage";
+import { GuidePage } from "./guide/GuidePage";
+import { PrivacyControls } from "./privacy/PrivacyControls";
 import { ProfilePage } from "./profile/ProfilePage";
+import { getPageMetadata, pageFromPath, pages } from "./seo";
+import type { Page } from "./seo";
+
+declare const __PUBLIC_SITE_URL__: string;
 
 type ProtectedPage = "play" | "profile";
-type Page = "home" | "guide" | ProtectedPage | "login" | "register";
 type Route = { page: Page; next: ProtectedPage | null };
 type Notice = { text: string; createdUsername?: string };
 
-const pageTitles: Record<Exclude<Page, "guide">, string> = {
-  home: "Home",
-  play: "Play Dungeon",
-  profile: "Adventurer’s Record",
-  login: "Sign in",
-  register: "Create account",
-};
-
 function readRoute(): Route {
-  const path = window.location.pathname.replace(/\/$/, "").slice(1);
-  const page = isProtectedPage(path) || path === "guide" || path === "login" || path === "register" ? path : "home";
+  const page = pageFromPath(window.location.pathname);
   const next = new URLSearchParams(window.location.search).get("next");
   return { page, next: isProtectedPage(next) ? next : null };
 }
@@ -105,7 +101,15 @@ export default function App() {
   }, [check]);
 
   useEffect(() => {
-    document.title = route.page === "guide" ? handbookTitle : `DizzyLand | ${pageTitles[route.page]}`;
+    const { title, tags } = getPageMetadata(route.page, __PUBLIC_SITE_URL__, socialArtwork);
+    document.title = title;
+    document.head.querySelectorAll("[data-route-meta]").forEach((tag) => tag.remove());
+    for (const { tag, attributes } of tags) {
+      const element = document.createElement(tag);
+      element.setAttribute("data-route-meta", "");
+      for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+      document.head.append(element);
+    }
     if (focusHeading.current) {
       focusHeading.current = false;
       window.scrollTo(0, 0);
@@ -166,31 +170,41 @@ export default function App() {
       <Header page={route.page} username={state.session?.user.username} signInHref={authHref("login", next)}
         signingOut={signingOut} signOutFailed={signOutFailed} onNavigate={navigate}
         onSignOut={() => void handleSignOut()} />
-      <p className={visibleNotice ? "site-notice" : "visually-hidden"} role="status">{announcement}</p>
-      {signOutFailed && protectedPage === null && (
-        <p className="site-notice site-notice--error" role="alert">Can’t confirm sign-out. Keep this tab open and try again.</p>
-      )}
-      {route.page === "home" && <HomePage onNavigate={navigate} />}
-      {route.page === "guide" && <GuidePage onNavigate={navigate} />}
-      {(route.page === "login" || route.page === "register") && (
-        <AuthPage key={route.page} mode={route.page} alternateHref={authHref(route.page === "login" ? "register" : "login", next)}
-          signInPrompt={next === "profile" ? "Sign in to view your dungeon record." : undefined}
-          createdUsername={route.page === "login" ? notice?.createdUsername : undefined}
-          locked={signingOut || signOutFailed} signIn={signIn} onNavigate={navigate}
-          onSignedIn={() => go(next ? `/${next}` : "/", true, { text: "Signed in." })}
-          onRegistered={(username) => go(authHref("login", next), true, { text: "Account created.", createdUsername: username })} />
-      )}
-      {route.page === "play" && state.kind === "ready" && (
-        <DungeonScreen key={state.version} userId={state.session.user.id} csrfToken={state.session.csrfToken}
-          sessionScope={state.scope} onSessionError={onSessionError} />
-      )}
-      {route.page === "profile" && state.kind === "ready" && (
-        <ProfilePage key={state.version} username={state.session.user.username} sessionScope={state.scope}
-          onSessionExpired={onSessionError} onNavigate={navigate} />
-      )}
-      {protectedPage && state.kind !== "ready" && (
-        <SessionGate kind={state.kind} page={protectedPage} check={() => void check()} onNavigate={navigate} />
-      )}
+      <PrivacyControls>
+        <p className={visibleNotice ? "site-notice" : "visually-hidden"} role="status">{announcement}</p>
+        {signOutFailed && protectedPage === null && (
+          <p className="site-notice site-notice--error" role="alert">Can’t confirm sign-out. Keep this tab open and try again.</p>
+        )}
+        {route.page !== "home" && (
+          <nav className="site-breadcrumb" aria-label="Breadcrumb">
+            <ol>
+              <li><a href="/" onClick={navigate}>Home</a></li>
+              <li><span aria-hidden="true">›</span><span aria-current="page">{pages[route.page].breadcrumb}</span></li>
+            </ol>
+          </nav>
+        )}
+        {route.page === "home" && <HomePage onNavigate={navigate} />}
+        {route.page === "guide" && <GuidePage onNavigate={navigate} />}
+        {(route.page === "login" || route.page === "register") && (
+          <AuthPage key={route.page} mode={route.page} alternateHref={authHref(route.page === "login" ? "register" : "login", next)}
+            signInPrompt={next === "profile" ? "Sign in to view your dungeon record." : undefined}
+            createdUsername={route.page === "login" ? notice?.createdUsername : undefined}
+            locked={signingOut || signOutFailed} signIn={signIn} onNavigate={navigate}
+            onSignedIn={() => go(next ? `/${next}` : "/", true, { text: "Signed in." })}
+            onRegistered={(username) => go(authHref("login", next), true, { text: "Account created.", createdUsername: username })} />
+        )}
+        {route.page === "play" && state.kind === "ready" && (
+          <DungeonScreen key={state.version} userId={state.session.user.id} csrfToken={state.session.csrfToken}
+            sessionScope={state.scope} onSessionError={onSessionError} />
+        )}
+        {route.page === "profile" && state.kind === "ready" && (
+          <ProfilePage key={state.version} userId={state.session.user.id} username={state.session.user.username} sessionScope={state.scope}
+            onSessionExpired={onSessionError} onNavigate={navigate} />
+        )}
+        {protectedPage && state.kind !== "ready" && (
+          <SessionGate kind={state.kind} page={protectedPage} check={() => void check()} onNavigate={navigate} />
+        )}
+      </PrivacyControls>
     </>
   );
 }

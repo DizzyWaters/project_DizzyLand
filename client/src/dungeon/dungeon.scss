@@ -1,3 +1,5 @@
+@use "../styles/outlines";
+
 $background: #10151b;
 $panel: #1c2630;
 $border: #8799a7;
@@ -63,8 +65,7 @@ $error: #ffaca0;
 
 .dungeon-stage {
   border-radius: 2px;
-  outline: 2px solid $brass;
-  outline-offset: 2px;
+  @include outlines.outline-ring($brass, 2px, 2px);
   background: $panel;
 }
 
@@ -219,8 +220,7 @@ $error: #ffaca0;
 }
 
 .dungeon-heading h1[tabindex]:focus {
-  outline: 3px solid #83e4ff;
-  outline-offset: 3px;
+  @include outlines.outline-ring;
   border-radius: 2px;
 }
 

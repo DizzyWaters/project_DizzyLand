@@ -1,3 +1,5 @@
+@use "outlines";
+
 :root {
   --platform-gutter: max(clamp(24px, 6.667vw, 96px), calc((100% - 1600px) / 2));
   --platform-background: #10151b;
@@ -26,8 +28,7 @@ button {
 }
 
 :focus-visible {
-  outline: 3px solid #83e4ff;
-  outline-offset: 3px;
+  @include outlines.outline-ring;
 }
 
 .skip-link {
@@ -108,6 +109,35 @@ button {
       height: 2px;
       background: currentColor;
       content: "";
+    }
+  }
+}
+
+.site-breadcrumb {
+  width: min(100% - 40px, 1000px);
+  margin: 3px auto 8px;
+  font-size: 0.9375rem;
+
+  ol,
+  li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-width: 48px;
+    min-height: 48px;
+    color: var(--platform-secondary);
+    text-underline-offset: 3px;
+
+    &:hover {
+      color: var(--platform-brass);
     }
   }
 }

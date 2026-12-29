@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { MouseEventHandler } from "react";
 
 import emblem from "../assets/platform/dizzyland-emblem.webp";
+import { readHistoryPreferences, saveHistoryPreferences } from "../privacy/storage";
 import { getProfile } from "./profileApi";
 import type { PlayerProfile, ProfileHistoryQuery } from "./profileApi";
 import "./profile.scss";
@@ -18,14 +19,18 @@ interface ProfileResult {
 }
 
 interface ProfilePageProps {
+  readonly userId: string;
   readonly username: string;
   readonly sessionScope: AbortSignal;
   readonly onSessionExpired: (problem: "expired", scope: AbortSignal) => void;
   readonly onNavigate: MouseEventHandler<HTMLAnchorElement>;
 }
 
-export function ProfilePage({ username, sessionScope, onSessionExpired, onNavigate }: ProfilePageProps) {
-  const [query, setQuery] = useState(defaultQuery);
+export function ProfilePage({ userId, username, sessionScope, onSessionExpired, onNavigate }: ProfilePageProps) {
+  const [query, setQuery] = useState(() => {
+    const preferences = readHistoryPreferences(userId);
+    return preferences ? { ...defaultQuery, ...preferences } : defaultQuery;
+  });
   const [result, setResult] = useState<ProfileResult | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const historyHeading = useRef<HTMLHeadingElement>(null);
@@ -62,6 +67,12 @@ export function ProfilePage({ username, sessionScope, onSessionExpired, onNaviga
   function load(next: ProfileHistoryQuery) {
     pending.current?.abort();
     setQuery(next);
+  }
+
+  function changeFilters(filters: Pick<ProfileHistoryQuery, "outcome" | "sort">) {
+    if (sessionScope.aborted) return;
+    saveHistoryPreferences(userId, filters);
+    load({ ...filters, page: 1 });
   }
 
   function retry() {
@@ -123,7 +134,7 @@ export function ProfilePage({ username, sessionScope, onSessionExpired, onNaviga
             <div className="profile__history-controls">
               <label>
                 Outcome
-                <select value={query.outcome} onChange={(event) => load({ ...query, page: 1,
+                <select value={query.outcome} onChange={(event) => changeFilters({ sort: query.sort,
                   outcome: event.currentTarget.value as ProfileHistoryQuery["outcome"] })}>
                   <option value="all">All outcomes</option>
                   <option value="victory">Victory</option>
@@ -132,7 +143,7 @@ export function ProfilePage({ username, sessionScope, onSessionExpired, onNaviga
               </label>
               <label>
                 Sort by
-                <select value={query.sort} onChange={(event) => load({ ...query, page: 1,
+                <select value={query.sort} onChange={(event) => changeFilters({ outcome: query.outcome,
                   sort: event.currentTarget.value as ProfileHistoryQuery["sort"] })}>
                   <option value="newest">Newest first</option>
                   <option value="oldest">Oldest first</option>

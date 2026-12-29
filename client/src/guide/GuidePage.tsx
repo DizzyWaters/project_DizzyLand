@@ -4,13 +4,10 @@ import type { MouseEventHandler } from "react";
 import warrior from "../assets/dungeon/warrior-idle.webp";
 import zombie from "../assets/dungeon/zombie-idle.webp";
 import { DungeonGrid } from "../dungeon/DungeonGrid";
+import { handbookHeading } from "../seo";
 import { getArmour } from "./guideApi";
 import type { ArmourItem, ArmourRecord } from "./guideApi";
 import "./guide.scss";
-
-const handbook = "The Adventurer’s Handbook";
-export const handbookTitle = `${handbook} | DizzyLand`;
-const handbookDescription = "Learn to move, fight the Zombie and resume a saved dungeon run. Explore a historical helmet and shield through Europeana.";
 
 const example = {
   map: { width: 5, height: 3, walls: [{ x: 2, y: 1 }] },
@@ -88,23 +85,9 @@ function ArmourHistory() {
 }
 
 export function GuidePage({ onNavigate }: { readonly onNavigate: MouseEventHandler<HTMLAnchorElement> }) {
-  useEffect(() => {
-    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-    if (!description) return;
-    const previous = description.content;
-    description.content = handbookDescription;
-    return () => { description.content = previous; };
-  }, []);
-
   return (
     <main id="main-content" tabIndex={-1} className="handbook">
-      <nav className="handbook__breadcrumb" aria-label="Breadcrumb">
-        <ol>
-          <li><a href="/" onClick={onNavigate}>Home</a></li>
-          <li><span aria-hidden="true">›</span><span aria-current="page">Guide</span></li>
-        </ol>
-      </nav>
-      <h1 tabIndex={-1}>{handbook}</h1>
+      <h1 tabIndex={-1}>{handbookHeading}</h1>
       <p className="handbook__intro">Reduce the Zombie’s health to zero to win. If your health reaches zero first, you lose.</p>
 
       <div className="handbook__fighters">

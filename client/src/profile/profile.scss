@@ -152,6 +152,7 @@
 
   &[aria-disabled="true"] {
     border-color: #576877;
+    border-style: dashed;
     color: var(--platform-secondary);
     cursor: default;
   }

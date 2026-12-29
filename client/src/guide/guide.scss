@@ -1,3 +1,5 @@
+@use "../styles/outlines";
+
 .handbook {
   --handbook-panel: #1b2530;
   --handbook-rule: #465563;
@@ -25,34 +27,6 @@
 
   .handbook__intro {
     font-size: clamp(1.05rem, 1.6vw, 1.25rem);
-  }
-}
-
-.handbook__breadcrumb {
-  margin: 3px 0 8px;
-  font-size: 0.9375rem;
-
-  ol,
-  li {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  a {
-    display: inline-flex;
-    align-items: center;
-    min-width: 48px;
-    min-height: 48px;
-    color: var(--platform-secondary);
-    text-underline-offset: 3px;
-
-    &:hover {
-      color: var(--platform-brass);
-    }
   }
 }
 
@@ -182,8 +156,7 @@
     }
 
     &:has(input:focus-visible) {
-      outline: 3px solid #83e4ff;
-      outline-offset: 3px;
+      @include outlines.outline-ring;
     }
   }
 

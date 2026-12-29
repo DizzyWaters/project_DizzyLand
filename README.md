@@ -15,6 +15,8 @@ DizzyLand is a fantasy-themed gaming platform with a responsive homepage and one
 
 **Guide** (`/guide`) sits between **Home** and **Play** in the shared navigation and is available without signing in. **Play** and **Play Dungeon** open `/play`. The app checks your session before showing the dungeon. It sends signed-out players to **Sign in** and remembers Play as the destination through registration and sign-in. Home and both account forms are public. Direct visits, refresh, Back and Forward are supported.
 
+A skip link moves keyboard focus to the main content. Secondary pages include a breadcrumb back to Home. Focus outlines are visible, and form errors are associated with their fields. The Home action respects reduced-motion settings. A dashed border marks unavailable battle history pagination controls alongside their accessible disabled state.
+
 ## The Adventurer’s Handbook
 
 The public guide introduces the Warrior and Zombie, their starting health, movement, combat and how to continue a saved run. It uses the game’s sprites and tiles to show a static 5 × 3 training map. **Play Dungeon** opens the normal Play flow, where you choose whether to start or continue.
@@ -37,6 +39,12 @@ The record area shows a loading message while Express checks Europeana. An empty
 3. Choose **Sign out** beside your username. After confirmation, the app clears the board and tab recovery hints and returns Home. If sign-out is unconfirmed, use **Retry sign out**.
 
 The letter and digit requirements apply when creating an account. Existing passwords remain valid for sign-in. Passwords are stored as salted Argon2id hashes. A signed HttpOnly, SameSite=Lax cookie identifies the PostgreSQL session. Sessions expire after 30 minutes idle or eight hours from login. The browser keeps the CSRF token in React memory.
+
+### Privacy and cookies
+
+On the first visit, choose **Essential only**, **Allow preferences**, or **Manage**. The browser remembers the storage choice. Open **Privacy & cookies** in the footer to review or change it. The dialog explains the sign-in cookie, per-tab game recovery, optional preferences and external links.
+
+Optional storage is off by default. Allowing preferences remembers changes to battle history sorting and outcome filtering for the signed-in account in this browser. Switching to **Essential only** deletes saved history preferences for all accounts in this browser. The open history view keeps its current filters until the next visit or reload. The sign-in cookie and per-tab recovery support both choices. Express looks up public Guide records, and record or rights links open sites with their own privacy settings.
 
 ## Player profile
 
@@ -68,6 +76,7 @@ The API uses the signed-in account UUID as the owner. Each account can start or 
 | [client/src/auth](client/src/auth/) | The Armoury forms, authentication API and session state |
 | [client/src/dungeon](client/src/dungeon/) | React, TypeScript, input, API calls and the replaceable CSS Grid board |
 | [client/src/guide](client/src/guide/) | The Adventurer’s Handbook, historical reference controls and styles |
+| [client/src/privacy](client/src/privacy/) | Cookie information, the privacy dialog and browser storage preferences |
 | [client/src/profile](client/src/profile/) | Adventurer’s Record, the profile API client and profile styles |
 | [client/src/assets/dungeon](client/src/assets/dungeon/) | Four static WebP images for the Warrior, Zombie, dungeon floor and wall |
 | [client/src/assets/platform](client/src/assets/platform/) | Homepage and Armoury WebPs and the platform shield emblem |
@@ -276,7 +285,17 @@ nvm use
 npm --prefix client run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-Open the [DizzyLand homepage](http://127.0.0.1:5173/) and choose **Play Dungeon**. Create an account and sign in when prompted. Vite forwards `/api` to Express in development and preview. A separate static host needs to serve the client entry point for direct visits to `/guide`, `/play`, `/profile`, `/login` and `/register`.
+Open the [DizzyLand homepage](http://127.0.0.1:5173/) and choose **Play Dungeon**. Create an account and sign in when prompted. Vite forwards `/api` to Express in development and preview.
+
+### Search metadata and crawler files
+
+The client uses `PUBLIC_SITE_URL` for canonical links, Open Graph URLs and the sitemap. It defaults to `http://127.0.0.1:5173` in development and production builds. To change it, set `PUBLIC_SITE_URL` in the shell or in an ignored `client/.env.local` file before starting Vite or building. Use the complete HTTP(S) origin with an optional trailing slash. Preview serves the URLs embedded at build time.
+
+Vite generates an HTML file for each of the six routes with its own title, description and indexing directive. All six share a React bundle. React updates the metadata during navigation, including Back and Forward. Home and Guide have canonical links and Open Graph previews that use the existing Home artwork. The sign-in, registration, Play and Profile pages use `noindex`.
+
+The build emits `robots.txt` and `sitemap.xml`. The sitemap lists Home and Guide, and `robots.txt` lets crawlers read the page-level directives.
+
+For future hosting, serve `index.html` at `/` and map the other clean routes to their matching HTML files in the build output, such as `/guide` to `guide.html`. Serve `/robots.txt` and `/sitemap.xml` as files and forward `/api` to Express.
 
 ### Controls and saved progress
 
@@ -306,6 +325,26 @@ React renders the page, TypeScript checks the code, Vite serves and bundles it, 
 | `npm run preview -- --host 127.0.0.1 --port 5173 --strictPort` | Serves an existing production build at the configured development origin. Build first and stop the Vite development server before starting preview. |
 
 Preview uses the same API and database as development. Press Ctrl+C in the terminal running either server to stop it.
+
+#### Web Programming stylesheet evidence
+
+The parameterized `outline-ring` Sass mixin emits outline declarations for keyboard focus and the dungeon stage. Compiled CSS retained all four selectors’ existing widths, colours and offsets.
+
+Vite uses PostCSS for asset URL rewriting and Lightning CSS for production minification and vendor prefixing. In a controlled build comparison, disabling `build.cssMinify` left `mask-image: linear-gradient(#000 84%, transparent)`. The default build also emitted `-webkit-mask-image: linear-gradient(#000 84%,#0000)` and minified the unprefixed value.
+
+## Final evaluation
+
+Lighthouse 13.9.1 measured the local production preview in Chrome 159 on 29 December 2026. Each result came from a fresh browser profile with a cold cache, the first-visit banner visible, simulated Slow 4G and 4× CPU slowdown. The preview used mock session and Guide responses.
+
+| Viewport | Home performance / LCP | Guide performance / LCP |
+| --- | --- | --- |
+| Desktop 1440 × 900 | 86 / 2.53 s | 99 / 0.76 s |
+| Tablet 768 × 1024 | 97 / 2.55 s | 100 / 0.76 s |
+| Mobile 390 × 844 | 99 / 2.24 s | 100 / 0.76 s |
+
+Accessibility, Best Practices and SEO scored 100 in all six runs, with CLS of 0.000. Focused Chrome checks covered keyboard navigation, visible focus, registration errors, sampled contrast and reduced motion. All six routes fit without horizontal overflow at the three viewport sizes and at 200% desktop browser zoom. Play and Profile layout checks used mock authenticated states.
+
+These are local lab results from one run per case. Desktop and tablet Home LCP were slightly above 2.50 s. Field performance, screen-reader use and public crawler access were outside the evaluation. The project is set up for local use, and public hosting is deferred.
 
 ## Verify the checkout
 
